@@ -1,0 +1,6 @@
+{
+  "name": "SolveReels",
+  "description": "منصة فيديوهات قصيرة ذكية مع بطاقات عروض موثقة، أكواد خصم، شروحات SEO، ومحفظة أرباح لصنّاع المحتوى. | Short-form vertical video platform with verified offer cards, promo codes, SEO guides, and creator earnings wallet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
