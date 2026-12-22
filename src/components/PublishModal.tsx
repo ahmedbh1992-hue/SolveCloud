@@ -168,15 +168,35 @@ export function PublishModal({
     e.preventDefault();
     setErrorText('');
 
-    const safeOfferUrl = sanitizeExternalUrl(productUrl);
-    if (!caption.trim() || !productTitle.trim() || !safeOfferUrl) {
+    const rawVideo = videoUrl.trim();
+    const safeVideoUrl = sanitizeExternalUrl(rawVideo);
+    if (!rawVideo || !safeVideoUrl) {
       setErrorText(
         lang === 'ar'
-          ? 'يرجى ملء الوصف وعنوان المنتج ورابط عرض صحيح.'
-          : 'Please enter a caption, product title, and valid offer URL.'
+          ? 'يرجى رفع فيديو أو لصق رابط فيديو صحيح (https://...).'
+          : 'Please upload a video or paste a valid video URL (https://...).'
       );
       return;
     }
+
+    const rawOffer = productUrl.trim();
+    let safeOfferUrl = '';
+    if (rawOffer) {
+      const checked = sanitizeExternalUrl(rawOffer);
+      if (!checked) {
+        setErrorText(
+          lang === 'ar'
+            ? 'رابط العرض غير صالح. اتركه فارغاً أو أدخل رابطاً يبدأ بـ https://'
+            : 'Invalid offer URL. Leave it blank or enter a valid https:// URL.'
+        );
+        return;
+      }
+      safeOfferUrl = checked;
+    }
+
+    const cleanCaption = caption.trim().slice(0, 400);
+    const cleanProductTitle = productTitle.trim().slice(0, 80);
+    const hasOffer = Boolean(safeOfferUrl || cleanProductTitle);
 
     const fallbackImg =
       productImage.trim() || posterUrl.trim() || '/src/assets/images/reel_tech_headphones_1797651175739.jpg';
@@ -218,17 +238,18 @@ export function PublishModal({
           return;
         }
         const updates = {
-          caption: caption.trim().slice(0, 400),
-          videoUrl: videoUrl.trim(),
+          caption: cleanCaption,
+          videoUrl: safeVideoUrl,
           posterUrl: fallbackImg,
           productImage: fallbackImg,
-          productTitle: productTitle.trim().slice(0, 80),
+          productTitle: cleanProductTitle,
           productUrl: safeOfferUrl,
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
           country,
           category,
-          linkType: verification.category,
-          isVerifiedLink: verification.isVerified,
+          linkType: hasOffer ? verification.category : 'unverified',
+          isVerifiedLink: hasOffer ? verification.isVerified : false,
+          isBannerActive: hasOffer,
           ...shopFields,
         };
         if (editingReel.isLocal || editingReel.isShowcase) {
@@ -242,7 +263,7 @@ export function PublishModal({
             onPublished({ ...editingReel, ...updates, isLocal: true });
           }
         }
-        onToast(lang === 'ar' ? 'تم تحديث الإعلان بنجاح' : 'Ad updated successfully');
+        onToast(lang === 'ar' ? 'تم تحديث الفيديو بنجاح' : 'Video updated successfully');
       } else {
         const payload: Omit<ReelPost, 'id'> = {
           authorId: user.uid,
@@ -250,17 +271,17 @@ export function PublishModal({
           authorUsername: user.username,
           authorAvatar: user.photoURL,
           authorVerified: user.role === 'admin' || user.role === 'moderator',
-          videoUrl: videoUrl.trim(),
+          videoUrl: safeVideoUrl,
           posterUrl: fallbackImg,
-          caption: caption.trim().slice(0, 400),
+          caption: cleanCaption,
           country,
           category,
-          productTitle: productTitle.trim().slice(0, 80),
+          productTitle: cleanProductTitle,
           productImage: fallbackImg,
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
           productUrl: safeOfferUrl,
-          linkType: verification.category,
-          isVerifiedLink: verification.isVerified,
+          linkType: hasOffer ? verification.category : 'unverified',
+          isVerifiedLink: hasOffer ? verification.isVerified : false,
           ...shopFields,
           likesCount: 0,
           likedBy: [],
@@ -270,7 +291,7 @@ export function PublishModal({
           freeClicksRemaining: FREE_CLICKS_PER_POST,
           paidClicksRemaining: 0,
           clicksUsed: 0,
-          isBannerActive: true,
+          isBannerActive: hasOffer,
           isHidden: false,
           createdAt: Date.now(),
         };
@@ -450,9 +471,10 @@ export function PublishModal({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-400">{t.captionLabel} *</label>
+            <label className="text-xs font-medium text-zinc-400">
+              {t.captionLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
+            </label>
             <textarea
-              required
               rows={3}
               maxLength={400}
               value={caption}
@@ -501,10 +523,11 @@ export function PublishModal({
           <div className="pt-2 border-t border-white/10 space-y-4">
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-zinc-400">{t.productTitleLabel} *</label>
+                <label className="text-xs font-medium text-zinc-400">
+                  {t.productTitleLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
+                </label>
                 <input
                   type="text"
-                  required
                   maxLength={80}
                   value={productTitle}
                   onChange={(e) => setProductTitle(e.target.value)}
@@ -527,11 +550,12 @@ export function PublishModal({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-400">{t.productUrlLabel} *</label>
+              <label className="text-xs font-medium text-zinc-400">
+                {t.productUrlLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
+              </label>
               <input
                 type="url"
                 dir="ltr"
-                required
                 value={productUrl}
                 onChange={(e) => setProductUrl(e.target.value)}
                 placeholder="https://amazon.com/... or https://cpagrip.com/..."

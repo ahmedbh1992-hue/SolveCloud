@@ -182,7 +182,8 @@ export function ReelsFeed({
         const isOwner = !!(user && user.uid === reel.authorId);
         const totalRemainingClicks =
           (reel.freeClicksRemaining ?? 0) + (reel.paidClicksRemaining ?? 0);
-        const showPromoCard = reel.isBannerActive !== false && totalRemainingClicks > 0;
+        const hasOffer = Boolean(reel.productUrl || reel.productTitle || (reel.priceUsd && reel.priceUsd > 0));
+        const showPromoCard = hasOffer && reel.isBannerActive !== false && totalRemainingClicks > 0;
         const country = getCountryByCode(reel.country);
 
         return (
@@ -445,7 +446,7 @@ export function ReelsFeed({
                       </div>
                     </div>
                   </div>
-                ) : (isOwner || canManageAll) ? (
+                ) : hasOffer && (isOwner || canManageAll) ? (
                   <div className="rounded-lg bg-black/75 border border-amber-400/35 px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-amber-200">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
                     <span className="truncate">{t.bannerPausedOwner}</span>
@@ -472,9 +473,11 @@ export function ReelsFeed({
                       {formatCompactNumber(reel.viewsCount)} {t.views}
                     </span>
                   </div>
-                  <p className="text-xs sm:text-sm text-zinc-100 leading-relaxed line-clamp-2 drop-shadow">
-                    {reel.caption}
-                  </p>
+                  {reel.caption && (
+                    <p className="text-xs sm:text-sm text-zinc-100 leading-relaxed line-clamp-2 drop-shadow">
+                      {reel.caption}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
