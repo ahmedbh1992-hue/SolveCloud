@@ -150,23 +150,23 @@ export function CartDrawer({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md h-[86vh] sm:h-full bg-[#14141B] border-t sm:border-t-0 sm:border-s border-white/10 rounded-t-3xl sm:rounded-none flex flex-col animate-sheet-up"
+        className="w-full sm:max-w-md h-[86vh] sm:h-full bg-zinc-900/90 backdrop-blur-md border-t sm:border-t-0 sm:border-s border-white/10 rounded-t-3xl sm:rounded-none flex flex-col animate-sheet-up overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/10 pt-safe">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/10 bg-[#09090b]/60 backdrop-blur-md pt-safe">
           <div className="flex items-center gap-2">
             {view === 'checkout' && (
               <button
                 type="button"
                 onClick={() => setView('cart')}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-300"
+                className="p-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-200 transition-colors"
               >
                 <BackIcon className="w-4 h-4" />
               </button>
             )}
-            <ShoppingBag className="w-4 h-4 text-[#FF3B5C]" />
-            <h2 className="text-base font-semibold text-white">
+            <ShoppingBag className="w-4 h-4 text-rose-400" />
+            <h2 className="text-base font-semibold text-zinc-100">
               {view === 'checkout'
                 ? t.checkoutTitle
                 : view === 'orders'
@@ -180,7 +180,7 @@ export function CartDrawer({
               <button
                 type="button"
                 onClick={() => setView('orders')}
-                className="min-h-[34px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-200 inline-flex items-center gap-1"
+                className="min-h-[34px] px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-200 inline-flex items-center gap-1 transition-colors"
               >
                 <Package className="w-3.5 h-3.5" />
                 <span>{t.myOrders}</span>
@@ -190,7 +190,7 @@ export function CartDrawer({
               <button
                 type="button"
                 onClick={() => setView('cart')}
-                className="min-h-[34px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-200"
+                className="min-h-[34px] px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-200 transition-colors"
               >
                 {t.cartTitle}
               </button>
@@ -199,7 +199,7 @@ export function CartDrawer({
               type="button"
               onClick={onClose}
               aria-label={t.close}
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl hover:bg-white/10 text-zinc-300"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-300 transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -220,7 +220,7 @@ export function CartDrawer({
                       onClose();
                       onBrowseShop();
                     }}
-                    className="min-h-[42px] px-5 rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] text-white text-sm font-semibold"
+                    className="min-h-[42px] px-5 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all"
                   >
                     {t.browseShop}
                   </button>
@@ -231,13 +231,13 @@ export function CartDrawer({
                     {items.map((item) => (
                       <div
                         key={item.key}
-                        className="flex gap-3 p-2.5 rounded-2xl bg-[#0B0B0F] border border-white/10"
+                        className="flex gap-3 p-2.5 rounded-2xl bg-white/[0.03] border border-white/10"
                       >
                         <img
                           src={item.image}
                           alt={item.title}
                           referrerPolicy="no-referrer"
-                          className="w-16 h-16 rounded-xl object-cover shrink-0 bg-[#1C1C26]"
+                          className="w-16 h-16 rounded-xl object-cover shrink-0 bg-zinc-800"
                         />
                         <div className="min-w-0 flex-1 flex flex-col justify-between">
                           <div className="flex items-start justify-between gap-2">
@@ -253,7 +253,7 @@ export function CartDrawer({
                               type="button"
                               onClick={() => onRemoveItem(item.key)}
                               aria-label={t.deleteReel}
-                              className="text-zinc-500 hover:text-[#FF3B5C] p-1"
+                              className="text-zinc-500 hover:text-rose-400 p-1 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -263,7 +263,7 @@ export function CartDrawer({
                             <span className="text-sm font-bold text-white font-mono tabular-nums">
                               ${(item.priceUsd * item.quantity).toFixed(2)}
                             </span>
-                            <div className="inline-flex items-center gap-2 bg-[#14141B] border border-white/10 rounded-lg px-1 py-0.5">
+                            <div className="inline-flex items-center gap-2 bg-white/[0.04] border border-white/10 rounded-xl px-1 py-0.5">
                               <button
                                 type="button"
                                 onClick={() => onUpdateQuantity(item.key, -1)}
@@ -296,12 +296,12 @@ export function CartDrawer({
                       value={promoInput}
                       onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
                       placeholder={t.promoCodeLabel}
-                      className="flex-1 min-h-[40px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#FF3B5C]"
+                      className="flex-1 min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
                     />
                     <button
                       type="button"
                       onClick={handleApplyPromo}
-                      className="min-h-[40px] px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-white"
+                      className="min-h-[40px] px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-zinc-100 transition-colors"
                     >
                       {t.applyPromo}
                     </button>
@@ -320,7 +320,7 @@ export function CartDrawer({
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-[#FF3B5C]"
+                  className="w-full min-h-[42px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 focus:outline-none focus:border-white/25 transition-colors"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -333,7 +333,7 @@ export function CartDrawer({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+212 6..."
-                    className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none focus:border-[#FF3B5C]"
+                    className="w-full min-h-[42px] bg-white/[0.04] border border-white/10 rounded-xl px-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -343,7 +343,7 @@ export function CartDrawer({
                     required
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none focus:border-[#FF3B5C]"
+                    className="w-full min-h-[42px] bg-white/[0.04] border border-white/10 rounded-xl px-3 text-sm text-zinc-100 focus:outline-none focus:border-white/25 transition-colors"
                   />
                 </div>
               </div>
@@ -354,7 +354,7 @@ export function CartDrawer({
                   required
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl p-3 text-sm text-white resize-none focus:outline-none focus:border-[#FF3B5C]"
+                  className="w-full bg-white/[0.04] border border-white/10 rounded-xl p-3 text-sm text-zinc-100 resize-none focus:outline-none focus:border-white/25 transition-colors"
                 />
               </div>
               <div className="space-y-2">
@@ -371,13 +371,13 @@ export function CartDrawer({
                       onClick={() => setPaymentMethod(opt.id)}
                       className={`min-h-[42px] px-3.5 rounded-xl border text-sm text-start flex items-center justify-between transition-colors ${
                         paymentMethod === opt.id
-                          ? 'bg-[#FF3B5C]/15 border-[#FF3B5C] text-white font-medium'
-                          : 'bg-[#0B0B0F] border-white/10 text-zinc-300'
+                          ? 'bg-rose-500/15 border-rose-500/50 text-white font-medium'
+                          : 'bg-white/[0.03] border-white/10 text-zinc-300 hover:bg-white/[0.06]'
                       }`}
                     >
                       <span>{opt.label}</span>
                       {paymentMethod === opt.id && (
-                        <CheckCircle2 className="w-4 h-4 text-[#FF3B5C]" />
+                        <CheckCircle2 className="w-4 h-4 text-rose-400" />
                       )}
                     </button>
                   ))}
@@ -394,11 +394,11 @@ export function CartDrawer({
                 orders.map((order) => (
                   <div
                     key={order.id}
-                    className="p-3.5 rounded-2xl bg-[#0B0B0F] border border-white/10 space-y-2"
+                    className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2"
                   >
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono text-zinc-400">#{order.id.slice(-6)}</span>
-                      <span className="text-[#10B981] font-medium">
+                      <span className="font-mono tabular-nums text-zinc-400">#{order.id.slice(-6)}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px] font-medium">
                         {order.status === 'delivered'
                           ? t.orderStatusDelivered
                           : order.status === 'shipped'
@@ -414,7 +414,7 @@ export function CartDrawer({
                         </p>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-white/5 flex items-center justify-between text-xs">
+                    <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs">
                       <span className="text-zinc-400">
                         {order.city} · {order.paymentMethod}
                       </span>
@@ -431,14 +431,14 @@ export function CartDrawer({
 
         {/* Footer Totals & Action */}
         {view !== 'orders' && items.length > 0 && (
-          <div className="p-4 border-t border-white/10 bg-[#0B0B0F] space-y-3 pb-safe">
+          <div className="p-4 border-t border-white/10 bg-[#09090b]/80 backdrop-blur-md space-y-3 pb-safe">
             <div className="space-y-1 text-xs">
               <div className="flex justify-between text-zinc-400">
                 <span>{t.subtotal}</span>
                 <span className="font-mono tabular-nums">${subtotal.toFixed(2)}</span>
               </div>
               {discount > 0 && (
-                <div className="flex justify-between text-[#10B981]">
+                <div className="flex justify-between text-emerald-400">
                   <span>
                     {t.discount} ({appliedPromo})
                   </span>
@@ -447,7 +447,7 @@ export function CartDrawer({
               )}
               <div className="flex justify-between text-zinc-400">
                 <span>{t.shipping}</span>
-                <span className="text-[#10B981]">{t.freeShipping}</span>
+                <span className="text-emerald-400">{t.freeShipping}</span>
               </div>
               <div className="flex justify-between text-base font-bold text-white pt-1.5 border-t border-white/10">
                 <span>{t.total}</span>
@@ -464,7 +464,7 @@ export function CartDrawer({
                   setFullName((prev) => prev || user?.displayName || '');
                   setView('checkout');
                 }}
-                className="w-full min-h-[46px] rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] text-white text-sm font-semibold transition-colors"
+                className="w-full min-h-[46px] rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all"
               >
                 {t.checkoutTitle}
               </button>
@@ -473,7 +473,7 @@ export function CartDrawer({
                 type="submit"
                 form="solvereels-checkout-form"
                 disabled={submitting}
-                className="w-full min-h-[46px] rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+                className="w-full min-h-[46px] rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all"
               >
                 {submitting ? t.loading : t.placeOrder}
               </button>

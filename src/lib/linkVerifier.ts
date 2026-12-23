@@ -77,6 +77,95 @@ export function sanitizeExternalUrl(rawUrl: string): string | null {
   }
 }
 
+export function getDomainName(rawUrl: string): string | null {
+  const safeUrl = sanitizeExternalUrl(rawUrl);
+  if (!safeUrl) return null;
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    return host || null;
+  } catch {
+    return null;
+  }
+}
+
+const BRAND_NAME_MAP: Record<string, string> = {
+  aliexpress: 'AliExpress',
+  ebay: 'eBay',
+  youtube: 'YouTube',
+  youtu: 'YouTube',
+  tiktok: 'TikTok',
+  cpagrip: 'CPAGrip',
+  myshopify: 'Shopify',
+  shopify: 'Shopify',
+  bestbuy: 'BestBuy',
+  mercadolibre: 'MercadoLibre',
+  mediafire: 'MediaFire',
+  github: 'GitHub',
+  apkpure: 'APKPure',
+  adworkmedia: 'AdWorkMedia',
+  cpalead: 'CPAlead',
+  ogads: 'OGAds',
+  amzn: 'Amazon',
+  amazon: 'Amazon',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  whatsapp: 'WhatsApp',
+  linkedin: 'LinkedIn',
+  paypal: 'PayPal',
+  soundcloud: 'SoundCloud',
+  wordpress: 'WordPress',
+  gumroad: 'Gumroad',
+  clickbank: 'ClickBank',
+  digistore24: 'Digistore24',
+  hotmart: 'Hotmart',
+  canva: 'Canva',
+};
+
+const MULTI_PART_SECOND_LEVEL = new Set([
+  'co',
+  'com',
+  'net',
+  'org',
+  'gov',
+  'edu',
+  'ac',
+]);
+
+export function getPlatformName(rawUrl: string): string | null {
+  const host = getDomainName(rawUrl);
+  if (!host) return null;
+
+  if (host === 'play.google.com') return 'Google Play';
+  if (host === 'apps.apple.com' || host === 'itunes.apple.com') return 'App Store';
+
+  const parts = host.split('.').filter(Boolean);
+  if (parts.length === 0) return null;
+
+  let baseLabel = parts[0];
+  if (parts.length >= 3) {
+    const secondLast = parts[parts.length - 2];
+    const last = parts[parts.length - 1];
+    if (MULTI_PART_SECOND_LEVEL.has(secondLast) && last.length === 2) {
+      baseLabel = parts[parts.length - 3];
+    } else {
+      baseLabel = secondLast;
+    }
+  } else if (parts.length === 2) {
+    baseLabel = parts[0];
+  }
+
+  const normalized = baseLabel.toLowerCase();
+  if (!normalized) return null;
+  if (BRAND_NAME_MAP[normalized]) return BRAND_NAME_MAP[normalized];
+
+  return normalized
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
+    .join(' ');
+}
+
 export function verifyOfferLink(rawUrl: string): LinkVerificationResult {
   const safeUrl = sanitizeExternalUrl(rawUrl);
   if (!safeUrl) {

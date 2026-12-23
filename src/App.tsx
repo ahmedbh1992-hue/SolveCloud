@@ -1,21 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  addDoc,
   arrayRemove,
   arrayUnion,
   collection,
   doc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
   orderBy,
   query,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import type {
   CartItem,
+  EscrowChat,
   Language,
   LegalDocType,
+  LocationFilter,
   NavTab,
+  PriceVoteOption,
   ReelPost,
   SeoGuide,
   ShopOrder,
@@ -24,39 +30,103 @@ import type {
 import {
   db,
   handleFirestoreError,
-  isSuperAdminEmail,
   OperationType,
   SHARE_APP_URL,
-  testFirestoreConnection,
 } from './lib/firebase';
+import { sanitizeExternalUrl } from './lib/linkVerifier';
 import { SHOWCASE_REELS, SHOWCASE_SEO_GUIDES } from './data/showcaseContent';
+import {
+  DEFAULT_LOCATION_FILTER,
+  formatReelLocation,
+  matchesLocationFilter,
+} from './data/locations';
 import { getTranslations } from './lib/i18n';
 import { updateDocumentSeo } from './lib/seoHead';
 import {
+  applyRemoteUserPatch,
   getCurrentSessionUser,
   logoutUser,
   subscribeAuth,
   updateStoredUserProfile,
 } from './services/authService';
+import {
+  hasAdminAccess,
+  isOwnerUser,
+  isPrimaryOwnerIdentity,
+} from './lib/roles';
+import {
+  canViewerSeeReel,
+  getReelClickLimit,
+  getReelClicks,
+  isBannerActive,
+  isReelOwner,
+  isReelPaused,
+} from './lib/reelStatus';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Toast, type ToastMessage } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { BottomNav } from './components/BottomNav';
 import { ReelsFeed } from './components/ReelsFeed';
 import { SearchOverlay } from './components/SearchOverlay';
-import { InAppBrowserModal } from './components/InAppBrowserModal';
 import { CommentsDrawer } from './components/CommentsDrawer';
 import { ReportModal } from './components/ReportModal';
 import { PublishModal } from './components/PublishModal';
 import { SeoGuidesView } from './components/SeoGuidesView';
 import { LegalModal } from './components/LegalModal';
 import { ProfileView } from './components/ProfileView';
-import { AdminDashboard } from './components/AdminDashboard';
+import { AdminPanel } from './components/AdminPanel';
 import { ShopView } from './components/ShopView';
 import { ProductSheet } from './components/ProductSheet';
+import { formatPriceDisplay } from './lib/price';
+import { OfferDetailsSheet } from './components/OfferDetailsSheet';
+import { EscrowChatModal } from './components/EscrowChatModal';
 import { CartDrawer } from './components/CartDrawer';
+import { SettingsModal } from './components/SettingsModal';
 
 const LOCAL_REELS_STORAGE_KEY = 'solvereels_local_reels_v1';
+const OFFER_CLICK_COOLDOWN_KEY = 'solvereels_offer_clicks_v1';
+const OFFER_CLICK_COOLDOWN_MS = 60_000;
+const PRICE_VOTES_STORAGE_KEY = 'solvereels_price_votes_v1';
+
+function readUserPriceVotes(): Record<string, PriceVoteOption> {
+  try {
+    const raw = localStorage.getItem(PRICE_VOTES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, PriceVoteOption>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeUserPriceVotes(map: Record<string, PriceVoteOption>): void {
+  try {
+    localStorage.setItem(PRICE_VOTES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Storage unavailable
+  }
+}
+
+function readClickTimestamps(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(OFFER_CLICK_COOLDOWN_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeClickTimestamps(map: Record<string, number>): void {
+  try {
+    localStorage.setItem(OFFER_CLICK_COOLDOWN_KEY, JSON.stringify(map));
+  } catch {
+    // Storage unavailable
+  }
+}
 
 function readLocalReels(): ReelPost[] {
   try {
@@ -101,9 +171,12 @@ export default function App() {
   const t = getTranslations(lang);
 
   const [activeTab, setActiveTab] = useState<NavTab>('reels');
-  const [selectedCountry, setSelectedCountry] = useState<string>('GLOBAL');
+  const [locationFilter, setLocationFilter] = useState<LocationFilter>(DEFAULT_LOCATION_FILTER);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [activeEscrowChat, setActiveEscrowChat] = useState<EscrowChat | null>(null);
+  const escrowOpeningRef = useRef(false);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [focusedReelId, setFocusedReelId] = useState<string | null>(null);
   const [publicUsername, setPublicUsername] = useState<string | null>(() => {
@@ -116,7 +189,6 @@ export default function App() {
 
   // Auth & Role state (persisted in localStorage via authService)
   const [user, setUser] = useState<UserProfile | null>(() => getCurrentSessionUser());
-  const isModeratorActive = user?.role === 'moderator';
 
   // Content state (local published reels merged with Firestore/showcase reels)
   const [localReels, setLocalReels] = useState<ReelPost[]>(() => readLocalReels());
@@ -128,12 +200,17 @@ export default function App() {
   const [guides, setGuides] = useState<SeoGuide[]>(SHOWCASE_SEO_GUIDES);
 
   // Active modals
-  const [browserOffer, setBrowserOffer] = useState<ReelPost | null>(null);
   const [commentsReel, setCommentsReel] = useState<ReelPost | null>(null);
   const [reportReel, setReportReel] = useState<ReelPost | null>(null);
   const [editingReel, setEditingReel] = useState<ReelPost | null>(null);
+  const [offerSheetReelId, setOfferSheetReelId] = useState<string | null>(null);
   const [productSheetReel, setProductSheetReel] = useState<ReelPost | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const clickCooldownRef = useRef<Record<string, number>>(readClickTimestamps());
+  const [userPriceVotes, setUserPriceVotes] = useState<Record<string, PriceVoteOption>>(
+    () => readUserPriceVotes()
+  );
+  const userPriceVotesRef = useRef<Record<string, PriceVoteOption>>(userPriceVotes);
 
   // Shopping Cart & Orders (persisted in localStorage + Firestore orders)
   const [cart, setCart] = useState<CartItem[]>(() => {
@@ -212,11 +289,6 @@ export default function App() {
     }
   }, [publicUsername]);
 
-  // Initial Firestore connectivity validation
-  useEffect(() => {
-    testFirestoreConnection();
-  }, []);
-
   // Subscribe to authService session updates (keeps user signed in across refreshes & tabs)
   useEffect(() => {
     setUser(getCurrentSessionUser());
@@ -224,6 +296,105 @@ export default function App() {
       setUser(nextUser);
     });
   }, []);
+
+  // Real-time role/status sync for the currently signed-in user via Firestore onSnapshot
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid) return;
+    const unsub = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const remote = snap.data() as Partial<UserProfile>;
+        const targetIsOwner =
+          isPrimaryOwnerIdentity(user) || isPrimaryOwnerIdentity({ ...remote, uid });
+
+        const effectiveRole: UserProfile['role'] = targetIsOwner
+          ? 'owner'
+          : remote.role && remote.role !== 'owner'
+          ? remote.role
+          : user.role === 'owner'
+          ? 'owner'
+          : remote.role || 'user';
+        const effectiveSuperAdmin = targetIsOwner ? true : false;
+        const effectiveBanned = targetIsOwner ? false : Boolean(remote.isBanned);
+        const effectiveVerified = targetIsOwner
+          ? true
+          : remote.isVerified !== undefined
+          ? Boolean(remote.isVerified)
+          : Boolean(user.isVerified);
+
+        const patched = applyRemoteUserPatch(uid, {
+          role: effectiveRole,
+          isSuperAdmin: effectiveSuperAdmin,
+          isBanned: effectiveBanned,
+          isVerified: effectiveVerified,
+          email: remote.email,
+        });
+
+        setUser((prev) => {
+          if (!prev || prev.uid !== uid) return prev;
+          const prevHadAdmin = hasAdminAccess(prev);
+          const nextUser: UserProfile = {
+            ...prev,
+            ...(patched || {}),
+            role: effectiveRole,
+            isSuperAdmin: effectiveSuperAdmin,
+            isBanned: effectiveBanned,
+            isVerified: effectiveVerified,
+          };
+          const nextHasAdmin = hasAdminAccess(nextUser);
+
+          if (!targetIsOwner && effectiveBanned && !prev.isBanned) {
+            setAdminOpen(false);
+            window.setTimeout(() => {
+              logoutUser();
+              showToast(
+                lang === 'ar'
+                  ? 'تم حظر هذا الحساب من قبل الإدارة.'
+                  : 'This account has been banned by an administrator.',
+                'error'
+              );
+            }, 0);
+            return prev;
+          }
+
+          if (
+            prev.role !== nextUser.role ||
+            Boolean(prev.isSuperAdmin) !== Boolean(nextUser.isSuperAdmin) ||
+            Boolean(prev.isVerified) !== Boolean(nextUser.isVerified) ||
+            Boolean(prev.isBanned) !== Boolean(nextUser.isBanned)
+          ) {
+            if (prevHadAdmin && !nextHasAdmin) {
+              setAdminOpen(false);
+              window.setTimeout(() => {
+                showToast(
+                  lang === 'ar'
+                    ? 'تمت إزالة صلاحية الأدمن من حسابك.'
+                    : 'Admin access has been removed from your account.',
+                  'info'
+                );
+              }, 0);
+            } else if (!prevHadAdmin && nextHasAdmin) {
+              window.setTimeout(() => {
+                showToast(
+                  lang === 'ar'
+                    ? 'تمت ترقية حسابك إلى أدمن! يمكنك الآن فتح لوحة التحكم.'
+                    : 'Your account was promoted to Admin! You can now open the Admin Panel.',
+                  'success'
+                );
+              }, 0);
+            }
+            return nextUser;
+          }
+          return prev;
+        });
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+    );
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, lang, showToast]);
 
   // Load Reels from Firestore (with showcase fallback when DB is empty)
   useEffect(() => {
@@ -268,13 +439,21 @@ export default function App() {
     return unsub;
   }, []);
 
-  const isSuperAdmin = isSuperAdminEmail(user?.email);
-  const canAccessAdmin = isSuperAdmin || isModeratorActive;
+  const isSuperAdmin = isOwnerUser(user);
+  const canAccessAdmin = hasAdminAccess(user);
 
-  const filteredReels = useMemo(() => {
-    if (selectedCountry === 'GLOBAL') return reels;
-    return reels.filter((r) => r.country === selectedCountry || r.country === 'GLOBAL');
-  }, [reels, selectedCountry]);
+  const visibleReels = useMemo(
+    () => reels.filter((r) => canViewerSeeReel(r, user, canAccessAdmin)),
+    [reels, user, canAccessAdmin]
+  );
+
+  const filteredReels = useMemo(
+    () => visibleReels.filter((r) => matchesLocationFilter(r, locationFilter)),
+    [visibleReels, locationFilter]
+  );
+
+  const isLocationFiltered = locationFilter.country !== 'GLOBAL';
+  const activeLocationLabel = formatReelLocation(locationFilter, lang);
 
   const cartCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -284,6 +463,11 @@ export default function App() {
   const validPromoCodes = useMemo(
     () => reels.map((r) => r.promoCode || '').filter(Boolean),
     [reels]
+  );
+
+  const offerSheetReel = useMemo(
+    () => (offerSheetReelId ? reels.find((r) => r.id === offerSheetReelId) || null : null),
+    [reels, offerSheetReelId]
   );
 
   const handleAddToCart = useCallback(
@@ -450,6 +634,48 @@ export default function App() {
     }
   };
 
+  const handlePriceVote = useCallback(
+    async (reel: ReelPost, vote: PriceVoteOption) => {
+      const prevVote = userPriceVotesRef.current[reel.id] || null;
+      if (prevVote === vote) return;
+
+      const nextMap: Record<string, PriceVoteOption> = {
+        ...userPriceVotesRef.current,
+        [reel.id]: vote,
+      };
+      userPriceVotesRef.current = nextMap;
+      setUserPriceVotes(nextMap);
+      writeUserPriceVotes(nextMap);
+
+      updateReelInState(reel.id, (r) => {
+        const cur = r.priceVotes || { deal: 0, fair: 0, high: 0 };
+        const updated = {
+          deal: Math.max(0, Number(cur.deal) || 0),
+          fair: Math.max(0, Number(cur.fair) || 0),
+          high: Math.max(0, Number(cur.high) || 0),
+        };
+        if (prevVote) updated[prevVote] = Math.max(0, updated[prevVote] - 1);
+        updated[vote] += 1;
+        return { ...r, priceVotes: updated };
+      });
+
+      if (!reel.isShowcase && !reel.isLocal) {
+        try {
+          const payload: Record<string, unknown> = {
+            [`priceVotes.${vote}`]: increment(1),
+          };
+          if (prevVote) {
+            payload[`priceVotes.${prevVote}`] = increment(-1);
+          }
+          await updateDoc(doc(db, 'reels', reel.id), payload);
+        } catch {
+          // Keep optimistic local vote if guest writes are restricted
+        }
+      }
+    },
+    [updateReelInState]
+  );
+
   const handleToggleFollow = async (creatorId: string) => {
     if (!user) {
       showToast(t.signInPrompt, 'info');
@@ -466,33 +692,102 @@ export default function App() {
     showToast(isFollowing ? (lang === 'ar' ? 'تم إلغاء المتابعة' : 'Unfollowed') : t.following);
   };
 
-  // Guests and signed-in users can click links and increment clicks freely!
-  const handleVisitOffer = async (reel: ReelPost) => {
-    setBrowserOffer(reel);
-    const freeLeft = Math.max(0, reel.freeClicksRemaining ?? 0);
-    const paidLeft = Math.max(0, reel.paidClicksRemaining ?? 0);
-    if (freeLeft + paidLeft <= 0) return;
+  // Enforce bannerActive + clickLimit (auto-deactivating when clicks reach clickLimit),
+  // increment real click counter with cooldown, then open external URL.
+  const handleVisitOffer = (reel: ReelPost, openInNewTab = true) => {
+    const safeUrl = sanitizeExternalUrl(reel.productUrl || '');
+    if (!safeUrl) {
+      showToast(
+        lang === 'ar' ? 'هذا الرابط غير صالح أو غير آمن.' : 'This offer link is invalid or unsafe.',
+        'error'
+      );
+      return;
+    }
 
-    const nextFree = freeLeft > 0 ? freeLeft - 1 : 0;
-    const nextPaid = freeLeft > 0 ? paidLeft : Math.max(0, paidLeft - 1);
-    const shouldStayActive = nextFree + nextPaid > 0;
+    const clickLimit = getReelClickLimit(reel);
+    const currentClicks = getReelClicks(reel);
+    if (!isBannerActive(reel)) {
+      const owner = isReelOwner(reel, user);
+      showToast(
+        owner
+          ? lang === 'ar'
+            ? `لقد وصلت إلى ${clickLimit} نقرات مجانية، تواصل مع الأدمن للتفعيل`
+            : `You reached ${clickLimit} free clicks, contact Admin to reactivate`
+          : lang === 'ar'
+          ? 'هذا العرض متوقف مؤقتاً'
+          : 'This offer link is temporarily paused',
+        'info'
+      );
+      return;
+    }
 
-    updateReelInState(reel.id, (r) => ({
-      ...r,
-      freeClicksRemaining: nextFree,
-      paidClicksRemaining: nextPaid,
-      clicksUsed: (r.clicksUsed || 0) + 1,
-      isBannerActive: shouldStayActive,
-    }));
+    const viewerKey = user?.uid || 'guest';
+    const cooldownKey = `${viewerKey}:${reel.id}`;
+    const now = Date.now();
+    const lastClickAt = clickCooldownRef.current[cooldownKey] || 0;
+    const isRapidDuplicate = now - lastClickAt < OFFER_CLICK_COOLDOWN_MS;
 
+    if (!isRapidDuplicate) {
+      const nextMap: Record<string, number> = { ...clickCooldownRef.current, [cooldownKey]: now };
+      for (const k of Object.keys(nextMap)) {
+        if (now - nextMap[k] > 86_400_000) delete nextMap[k];
+      }
+      clickCooldownRef.current = nextMap;
+      writeClickTimestamps(nextMap);
+
+      const nextClicks = currentClicks + 1;
+      const nextBannerActive = nextClicks < clickLimit;
+
+      // 1) Update real click counter & auto-deactivate if limit reached
+      updateReelInState(reel.id, (r) => ({
+        ...r,
+        clicks: nextClicks,
+        clicksUsed: (r.clicksUsed || 0) + 1,
+        bannerActive: nextBannerActive,
+        isBannerActive: nextBannerActive,
+      }));
+
+      // 2) Persist click increment & bannerActive state to Firestore immediately
+      if (!reel.isShowcase && !reel.isLocal) {
+        updateDoc(doc(db, 'reels', reel.id), {
+          clicks: nextClicks,
+          clicksUsed: increment(1),
+          bannerActive: nextBannerActive,
+          isBannerActive: nextBannerActive,
+        }).catch((err) => {
+          handleFirestoreError(err, OperationType.UPDATE, `reels/${reel.id}`);
+        });
+      }
+    }
+
+    // 3) Open synchronously in external browser/tab unless caller is already a native target="_blank" link
+    if (openInNewTab) {
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleToggleReelStatus = async (reel: ReelPost) => {
+    const currentlyPaused = isReelPaused(reel);
+    const nextActive = currentlyPaused;
+    const statusUpdates = {
+      status: (nextActive ? 'active' : 'paused') as 'active' | 'paused',
+      isPaused: !nextActive,
+      isBannerActive: nextActive,
+    };
+    updateReelInState(reel.id, (r) => ({ ...r, ...statusUpdates }));
+    showToast(
+      nextActive
+        ? lang === 'ar'
+          ? 'تم تفعيل المنشور ويظهر الآن للجميع'
+          : 'Post activated and visible to everyone'
+        : lang === 'ar'
+        ? 'تم إيقاف المنشور مؤقتاً ولن يظهر للزوار'
+        : 'Post paused and hidden from visitors',
+      'info'
+    );
     if (!reel.isShowcase && !reel.isLocal) {
       try {
-        await updateDoc(doc(db, 'reels', reel.id), {
-          freeClicksRemaining: nextFree,
-          paidClicksRemaining: nextPaid,
-          clicksUsed: increment(1),
-          isBannerActive: shouldStayActive,
-        });
+        await updateDoc(doc(db, 'reels', reel.id), statusUpdates);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `reels/${reel.id}`);
       }
@@ -549,7 +844,7 @@ export default function App() {
     }
   };
 
-  const handleClearPublicProfile = () => {
+  const handleClearPublicProfile = useCallback(() => {
     setPublicUsername(null);
     try {
       const url = new URL(window.location.href);
@@ -558,22 +853,93 @@ export default function App() {
     } catch {
       // History update ignored safely
     }
-  };
+  }, []);
+
+  // Open or create a direct chat between the creator and Admin for banner reactivation (supports image receipts)
+  const handleContactAdminActivation = useCallback(
+    async (reel: ReelPost) => {
+      if (!user) {
+        handleClearPublicProfile();
+        setActiveTab('profile');
+        showToast(t.signInPrompt, 'info');
+        return;
+      }
+      if (escrowOpeningRef.current) return;
+      escrowOpeningRef.current = true;
+      try {
+        const q = query(collection(db, 'escrowChats'), where('buyerId', '==', user.uid));
+        const snap = await getDocs(q);
+        const existingDoc = snap.docs.find((d) => {
+          const data = d.data() as Omit<EscrowChat, 'id'>;
+          return (
+            data.reelId === reel.id &&
+            data.type === 'banner_activation' &&
+            data.status !== 'completed'
+          );
+        });
+        if (existingDoc) {
+          setActiveEscrowChat({
+            id: existingDoc.id,
+            ...(existingDoc.data() as Omit<EscrowChat, 'id'>),
+          });
+          return;
+        }
+
+        const clicks = getReelClicks(reel);
+        const limitVal = getReelClickLimit(reel);
+        const now = Date.now();
+        const newChatData: Omit<EscrowChat, 'id'> = {
+          type: 'banner_activation',
+          reelId: reel.id,
+          reelTitle:
+            reel.productTitle || reel.caption?.slice(0, 60) || `@${reel.authorUsername}`,
+          priceText: `${clicks}/${limitVal} ${lang === 'ar' ? 'نقرة' : 'clicks'}`,
+          offerUrl: reel.productUrl || '',
+          buyerId: user.uid,
+          buyerName: user.displayName || user.username || (lang === 'ar' ? 'صاحب الفيديو' : 'Creator'),
+          sellerId: 'admin_admin1',
+          sellerName: lang === 'ar' ? 'إدارة SolveReels' : 'SolveReels Admin',
+          status: 'open',
+          lastMessage:
+            lang === 'ar'
+              ? `طلب إعادة تفعيل البانر (${clicks}/${limitVal} نقرة)`
+              : `Banner reactivation request (${clicks}/${limitVal} clicks)`,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const docRef = await addDoc(collection(db, 'escrowChats'), newChatData);
+        setActiveEscrowChat({ id: docRef.id, ...newChatData });
+        showToast(
+          lang === 'ar'
+            ? 'تم فتح محادثة الأدمن لتفعيل البانر، يمكنك إرفاق صورة الإيصال'
+            : 'Opened Admin chat to reactivate banner — you can attach a receipt image',
+          'success'
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'escrowChats');
+        showToast(
+          lang === 'ar'
+            ? 'تعذر فتح محادثة التفعيل، حاول مجددًا'
+            : 'Could not open activation chat',
+          'error'
+        );
+      } finally {
+        escrowOpeningRef.current = false;
+      }
+    },
+    [user, lang, t.signInPrompt, handleClearPublicProfile, showToast]
+  );
 
   return (
     <ErrorBoundary>
-      <div className="min-h-[100dvh] bg-[#0B0B0F] text-[#F5F5F7]">
-        {/* Top Bar (Floating over Reels, sticky on other pages) */}
-        {activeTab !== 'publish' && (
+      <div className="min-h-[100dvh] bg-[#09090b] text-zinc-100">
+        {/* Top Bar (Floating over Reels, sticky on Shop — hidden on SEO Guides, Publish & Profile) */}
+        {activeTab !== 'publish' && activeTab !== 'profile' && activeTab !== 'seo' && (
           <TopBar
             lang={lang}
-            selectedCountry={selectedCountry}
-            onSelectCountry={setSelectedCountry}
+            locationFilter={locationFilter}
+            onChangeLocation={setLocationFilter}
             onOpenSearch={() => setSearchOpen(true)}
-            onShareApp={handleShareApp}
-            onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
-            cartCount={cartCount}
-            onOpenCart={() => setCartOpen(true)}
             floatingOverVideo={activeTab === 'reels'}
           />
         )}
@@ -594,11 +960,14 @@ export default function App() {
                 onOpenComments={setCommentsReel}
                 onOpenReport={setReportReel}
                 onVisitOffer={handleVisitOffer}
-                onOpenProduct={setProductSheetReel}
+                onOpenProduct={(reel) => setOfferSheetReelId(reel.id)}
                 onCopyPromo={handleCopyPromo}
                 onOpenCreatorProfile={handleOpenCreatorProfile}
                 onRecordView={handleRecordView}
-                onResetCountryFilter={() => setSelectedCountry('GLOBAL')}
+                onResetCountryFilter={() => setLocationFilter(DEFAULT_LOCATION_FILTER)}
+                onContactAdminActivation={handleContactAdminActivation}
+                userPriceVotes={userPriceVotes}
+                onPriceVote={handlePriceVote}
                 canManageAll={canAccessAdmin}
               />
             </div>
@@ -608,6 +977,9 @@ export default function App() {
             <ShopView
               reels={filteredReels}
               lang={lang}
+              locationLabel={activeLocationLabel}
+              isLocationFiltered={isLocationFiltered}
+              onResetLocation={() => setLocationFilter(DEFAULT_LOCATION_FILTER)}
               cartCount={cartCount}
               onSelectProduct={setProductSheetReel}
               onQuickAddToCart={(reel) => handleAddToCart(reel)}
@@ -634,9 +1006,13 @@ export default function App() {
               onGuidesChanged={(guide, action) => {
                 setGuides((prev) =>
                   action === 'add'
-                    ? [guide, ...prev.filter((g) => !g.isShowcase)]
+                    ? [guide, ...prev.filter((g) => g.id !== guide.id && !g.isShowcase)]
                     : prev.filter((g) => g.id !== guide.id)
                 );
+              }}
+              onRequireAuth={() => {
+                showToast(t.signInPrompt, 'info');
+                setActiveTab('profile');
               }}
               onToast={showToast}
             />
@@ -673,6 +1049,12 @@ export default function App() {
                 setEditingReel(null);
                 setActiveTab('reels');
               }}
+              onAuthSuccess={(loggedUser) => {
+                if (hasAdminAccess(loggedUser)) {
+                  setActiveTab('profile');
+                  setAdminOpen(true);
+                }
+              }}
               onToast={showToast}
             />
           )}
@@ -692,6 +1074,7 @@ export default function App() {
                 setEditingReel(reel);
                 setActiveTab('publish');
               }}
+              onToggleReelStatus={handleToggleReelStatus}
               onDeleteReelLocal={(id) => {
                 setLocalReels((prev) => prev.filter((r) => r.id !== id));
                 setRemoteReels((prev) => prev.filter((r) => r.id !== id));
@@ -704,6 +1087,15 @@ export default function App() {
               onClearPublicProfile={handleClearPublicProfile}
               onOpenAdmin={() => setAdminOpen(true)}
               onOpenLegal={setLegalDoc}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
+              onShareApp={handleShareApp}
+              onAuthSuccess={(loggedUser) => {
+                if (hasAdminAccess(loggedUser)) {
+                  setAdminOpen(true);
+                }
+              }}
+              onContactAdminActivation={handleContactAdminActivation}
               onToast={showToast}
             />
           )}
@@ -721,29 +1113,21 @@ export default function App() {
           user={user}
           canAccessAdmin={canAccessAdmin}
           onOpenAdmin={() => setAdminOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onOpenLegal={setLegalDoc}
         />
 
         {/* Overlays & Modals */}
         <SearchOverlay
           open={searchOpen}
-          reels={reels}
+          reels={visibleReels}
           lang={lang}
           onClose={() => setSearchOpen(false)}
           onSelectReel={(id) => {
-            setSelectedCountry('GLOBAL');
+            setLocationFilter(DEFAULT_LOCATION_FILTER);
             setFocusedReelId(id);
             setActiveTab('reels');
           }}
-        />
-
-        <InAppBrowserModal
-          url={browserOffer?.productUrl || null}
-          title={browserOffer?.productTitle}
-          promoCode={browserOffer?.promoCode}
-          lang={lang}
-          onClose={() => setBrowserOffer(null)}
-          onCopyPromo={handleCopyPromo}
         />
 
         <CommentsDrawer
@@ -773,14 +1157,137 @@ export default function App() {
 
         <LegalModal docType={legalDoc} lang={lang} onClose={() => setLegalDoc(null)} />
 
+        <SettingsModal
+          open={settingsOpen}
+          lang={lang}
+          onSetLang={(next) => setLang(next)}
+          onShareApp={handleShareApp}
+          onOpenLegal={setLegalDoc}
+          onClose={() => setSettingsOpen(false)}
+        />
+
         {user && canAccessAdmin && (
-          <AdminDashboard
+          <AdminPanel
             open={adminOpen}
             lang={lang}
             user={user}
-            isSuperAdmin={isSuperAdmin}
             reels={reels}
+            guides={guides}
             onClose={() => setAdminOpen(false)}
+            onUpdateReel={(reelId, updates) => {
+              updateReelInState(reelId, (r) => ({ ...r, ...updates }));
+            }}
+            onDeleteReel={(id) => {
+              setLocalReels((prev) => prev.filter((r) => r.id !== id));
+              setRemoteReels((prev) => prev.filter((r) => r.id !== id));
+            }}
+            onDeleteGuide={(id) => {
+              setGuides((prev) => prev.filter((g) => g.id !== id));
+            }}
+            onToast={showToast}
+          />
+        )}
+
+        <OfferDetailsSheet
+          reel={offerSheetReel}
+          currentUser={user}
+          lang={lang}
+          userPriceVote={offerSheetReel ? userPriceVotes[offerSheetReel.id] || null : null}
+          onPriceVote={handlePriceVote}
+          onClose={() => setOfferSheetReelId(null)}
+          onVisitOffer={handleVisitOffer}
+          onContactAdminActivation={handleContactAdminActivation}
+          onRequestEscrow={async (reel) => {
+            if (!user) {
+              setOfferSheetReelId(null);
+              handleClearPublicProfile();
+              setActiveTab('profile');
+              showToast(t.signInPrompt, 'info');
+              return;
+            }
+            if (user.uid === reel.authorId) {
+              showToast(
+                lang === 'ar'
+                  ? 'لا يمكنك فتح محادثة وساطة على عرضك الخاص'
+                  : 'You cannot open an escrow chat on your own offer',
+                'info'
+              );
+              return;
+            }
+            if (escrowOpeningRef.current) return;
+            escrowOpeningRef.current = true;
+            try {
+              const q = query(
+                collection(db, 'escrowChats'),
+                where('buyerId', '==', user.uid)
+              );
+              const snap = await getDocs(q);
+              const existingDoc = snap.docs.find((d) => {
+                const data = d.data() as Omit<EscrowChat, 'id'>;
+                return data.reelId === reel.id && data.status !== 'completed';
+              });
+
+              if (existingDoc) {
+                setOfferSheetReelId(null);
+                setActiveEscrowChat({
+                  id: existingDoc.id,
+                  ...(existingDoc.data() as Omit<EscrowChat, 'id'>),
+                });
+                return;
+              }
+
+              const now = Date.now();
+              const newChatData: Omit<EscrowChat, 'id'> = {
+                reelId: reel.id,
+                reelTitle:
+                  reel.productTitle ||
+                  reel.caption?.slice(0, 60) ||
+                  `@${reel.authorUsername}`,
+                priceText: formatPriceDisplay(reel),
+                offerUrl: reel.productUrl || '',
+                buyerId: user.uid,
+                buyerName: user.displayName || user.username || (lang === 'ar' ? 'مشتري' : 'Buyer'),
+                sellerId: reel.authorId || reel.authorUsername,
+                sellerName:
+                  reel.authorName || reel.authorUsername || (lang === 'ar' ? 'بائع' : 'Seller'),
+                status: 'open',
+                createdAt: now,
+                updatedAt: now,
+              };
+
+              const docRef = await addDoc(collection(db, 'escrowChats'), newChatData);
+              setOfferSheetReelId(null);
+              setActiveEscrowChat({ id: docRef.id, ...newChatData });
+              showToast(
+                lang === 'ar'
+                  ? 'تم فتح محادثة الوساطة الثلاثية مع الأدمن'
+                  : '3-party Admin Escrow chat opened',
+                'success'
+              );
+            } catch (err) {
+              handleFirestoreError(err, OperationType.WRITE, 'escrowChats');
+              showToast(
+                lang === 'ar'
+                  ? 'تعذر فتح محادثة الوساطة، حاول مجددًا'
+                  : 'Could not open escrow chat, please try again',
+                'error'
+              );
+            } finally {
+              escrowOpeningRef.current = false;
+            }
+          }}
+          onCopyPromo={handleCopyPromo}
+          onOpenShopProduct={(reel) => setProductSheetReel(reel)}
+        />
+
+        {user && (
+          <EscrowChatModal
+            chat={activeEscrowChat}
+            currentUser={user}
+            isAdmin={canAccessAdmin}
+            isSuperAdmin={isSuperAdmin}
+            lang={lang}
+            onClose={() => setActiveEscrowChat(null)}
             onToast={showToast}
           />
         )}

@@ -1,10 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { Eye, Clock, ArrowRight, ArrowLeft, Plus, X, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Eye,
+  Clock,
+  ArrowRight,
+  ArrowLeft,
+  Plus,
+  X,
+  Trash2,
+  Globe,
+  MapPin,
+  ChevronDown,
+  BadgeCheck,
+  ExternalLink,
+} from 'lucide-react';
 import { addDoc, collection, deleteDoc, doc, increment, updateDoc } from 'firebase/firestore';
 import type { Language, LegalDocType, SeoGuide, UserProfile } from '../types';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCompactNumber, getTranslations } from '../lib/i18n';
 import { updateDocumentSeo } from '../lib/seoHead';
+import { COUNTRIES, getCountryByCode } from '../lib/countries';
+import {
+  formatReelLocation,
+  getCitiesByCountry,
+  getNeighborhoodsByCity,
+} from '../data/locations';
+import { getDomainName, getPlatformName, sanitizeExternalUrl } from '../lib/linkVerifier';
 
 interface SeoGuidesViewProps {
   guides: SeoGuide[];
@@ -14,6 +34,7 @@ interface SeoGuidesViewProps {
   onOpenLegal: (doc: LegalDocType) => void;
   onGuideViewDelta: (guideId: string) => void;
   onGuidesChanged: (guide: SeoGuide, action: 'add' | 'delete') => void;
+  onRequireAuth?: () => void;
   onToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
@@ -25,38 +46,69 @@ export function SeoGuidesView({
   onOpenLegal,
   onGuideViewDelta,
   onGuidesChanged,
+  onRequireAuth,
   onToast,
 }: SeoGuidesViewProps) {
   const t = getTranslations(lang);
   const [selectedGuide, setSelectedGuide] = useState<SeoGuide | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [failedFavicons, setFailedFavicons] = useState<Record<string, boolean>>({});
 
   // Composer form
-  const [titleAr, setTitleAr] = useState('');
-  const [titleEn, setTitleEn] = useState('');
-  const [categoryAr, setCategoryAr] = useState('تحسين محركات البحث');
-  const [categoryEn, setCategoryEn] = useState('SEO Strategy');
-  const [contentAr, setContentAr] = useState('');
-  const [contentEn, setContentEn] = useState('');
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [country, setCountry] = useState('GLOBAL');
+  const [city, setCity] = useState('ALL');
+  const [area, setArea] = useState('ALL');
+  const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const availableCities = useMemo(() => getCitiesByCountry(country), [country]);
+  const availableAreas = useMemo(
+    () => getNeighborhoodsByCity(country, city),
+    [country, city]
+  );
+
+  const previewSafeUrl = useMemo(() => sanitizeExternalUrl(linkUrl), [linkUrl]);
+  const previewHost = useMemo(
+    () => (previewSafeUrl ? getDomainName(previewSafeUrl) : null),
+    [previewSafeUrl]
+  );
+  const previewPlatform = useMemo(
+    () => (previewSafeUrl ? getPlatformName(previewSafeUrl) : null),
+    [previewSafeUrl]
+  );
+
+  const getGuideTitle = (guide: SeoGuide): string =>
+    (lang === 'ar' ? guide.titleAr : guide.titleEn) || guide.title || guide.titleAr || guide.titleEn || '';
+
+  const getGuideBody = (guide: SeoGuide): string =>
+    (lang === 'ar' ? guide.contentAr : guide.contentEn) || guide.body || guide.contentAr || guide.contentEn || '';
+
+  const getGuideExcerpt = (guide: SeoGuide): string =>
+    (lang === 'ar' ? guide.excerptAr : guide.excerptEn) || guide.body || guide.excerptAr || guide.excerptEn || '';
 
   // Dynamic Google SEO title, description & Article Schema JSON-LD when reading an article
   useEffect(() => {
     if (selectedGuide) {
-      const title = lang === 'ar' ? selectedGuide.titleAr : selectedGuide.titleEn;
+      const docTitle = getGuideTitle(selectedGuide);
       const description =
-        lang === 'ar' ? selectedGuide.metaDescriptionAr : selectedGuide.metaDescriptionEn;
+        (lang === 'ar' ? selectedGuide.metaDescriptionAr : selectedGuide.metaDescriptionEn) ||
+        getGuideExcerpt(selectedGuide).slice(0, 155);
       updateDocumentSeo({
-        title: `${title} | SolveReels`,
+        title: `${docTitle} | SolveReels`,
         description,
         type: 'article',
         jsonLd: {
           '@context': 'https://schema.org',
           '@type': 'Article',
-          headline: title,
+          headline: docTitle,
           description,
-          author: { '@type': 'Organization', name: selectedGuide.authorName },
-          datePublished: new Date(selectedGuide.publishedAt).toISOString(),
+          author: { '@type': 'Person', name: selectedGuide.authorName },
+          datePublished: new Date(
+            selectedGuide.createdAt || selectedGuide.publishedAt || Date.now()
+          ).toISOString(),
         },
       });
     } else {
@@ -71,8 +123,17 @@ export function SeoGuidesView({
     }
   }, [selectedGuide, lang, t.seoSubtitle]);
 
+  const handleOpenComposer = () => {
+    if (!user && onRequireAuth) {
+      onRequireAuth();
+      return;
+    }
+    setFormError('');
+    setComposerOpen(true);
+  };
+
   const handleOpenGuide = async (guide: SeoGuide) => {
-    setSelectedGuide({ ...guide, viewsCount: guide.viewsCount + 1 });
+    setSelectedGuide({ ...guide, viewsCount: (guide.viewsCount || 0) + 1 });
     onGuideViewDelta(guide.id);
     if (!guide.isShowcase) {
       try {
@@ -85,42 +146,85 @@ export function SeoGuidesView({
 
   const handleCreateGuide = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!titleAr.trim() || !contentAr.trim()) return;
+    setFormError('');
+
+    const cleanTitle = title.trim();
+    const cleanBody = body.trim();
+    if (!cleanTitle || !cleanBody) {
+      setFormError(
+        lang === 'ar'
+          ? 'يرجى إدخال العنوان ونص الشرح.'
+          : 'Please enter a title and guide text.'
+      );
+      return;
+    }
+
+    const rawLink = linkUrl.trim();
+    let safeLink = '';
+    if (rawLink) {
+      const checked = sanitizeExternalUrl(rawLink);
+      if (!checked) {
+        setFormError(
+          lang === 'ar'
+            ? 'الرابط غير صالح. اتركه فارغًا أو أدخل رابطًا صحيحًا يبدأ بـ https://'
+            : 'Invalid URL. Leave it blank or enter a valid https:// link.'
+        );
+        return;
+      }
+      safeLink = checked;
+    }
+
+    const now = Date.now();
+    const cleanCity = country !== 'GLOBAL' && city !== 'ALL' ? city : '';
+    const cleanArea =
+      country !== 'GLOBAL' && city !== 'ALL' && area !== 'ALL' ? area : '';
+
     setSaving(true);
     try {
       const payload: Omit<SeoGuide, 'id'> = {
-        slug: (titleEn || titleAr)
-          .toLowerCase()
-          .replace(/[^\w\s-]/g, '')
-          .trim()
-          .replace(/\s+/g, '-') || `guide-${Date.now()}`,
-        titleAr: titleAr.trim(),
-        titleEn: (titleEn || titleAr).trim(),
-        metaDescriptionAr: contentAr.trim().slice(0, 155),
-        metaDescriptionEn: (contentEn || contentAr).trim().slice(0, 155),
-        excerptAr: contentAr.trim().slice(0, 140),
-        excerptEn: (contentEn || contentAr).trim().slice(0, 140),
-        contentAr: contentAr.trim(),
-        contentEn: (contentEn || contentAr).trim(),
-        categoryAr: categoryAr.trim(),
-        categoryEn: categoryEn.trim(),
+        slug:
+          cleanTitle
+            .toLowerCase()
+            .replace(/[^\w\s-]/g, '')
+            .trim()
+            .replace(/\s+/g, '-') || `guide-${now}`,
+        title: cleanTitle,
+        body: cleanBody,
+        linkUrl: safeLink,
+        country,
+        city: cleanCity,
+        area: cleanArea,
+        authorId: user?.uid || '',
+        authorName: user?.displayName || user?.username || 'SolveReels',
+        createdAt: now,
+        titleAr: cleanTitle,
+        titleEn: cleanTitle,
+        metaDescriptionAr: cleanBody.slice(0, 155),
+        metaDescriptionEn: cleanBody.slice(0, 155),
+        excerptAr: cleanBody.slice(0, 140),
+        excerptEn: cleanBody.slice(0, 140),
+        contentAr: cleanBody,
+        contentEn: cleanBody,
+        categoryAr: lang === 'ar' ? 'شرح' : 'Guide',
+        categoryEn: 'Guide',
         coverImage: '/src/assets/images/seo_guide_creator_1797651174331.jpg',
-        authorName: user?.displayName || 'SolveReels Admin',
-        readTimeMinutes: Math.max(2, Math.round(contentAr.trim().split(/\s+/).length / 160)),
+        readTimeMinutes: Math.max(1, Math.round(cleanBody.split(/\s+/).length / 160)),
         viewsCount: 1,
-        publishedAt: Date.now(),
+        publishedAt: now,
       };
       const ref = await addDoc(collection(db, 'seoGuides'), payload);
       onGuidesChanged({ id: ref.id, ...payload }, 'add');
       setComposerOpen(false);
-      setTitleAr('');
-      setTitleEn('');
-      setContentAr('');
-      setContentEn('');
-      onToast(lang === 'ar' ? 'تم نشر مقال SEO بنجاح' : 'SEO Guide published');
+      setTitle('');
+      setBody('');
+      setLinkUrl('');
+      setCountry('GLOBAL');
+      setCity('ALL');
+      setArea('ALL');
+      onToast(lang === 'ar' ? 'تم نشر الشرح بنجاح' : 'Guide published');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'seoGuides');
-      onToast(lang === 'ar' ? 'تعذر حفظ المقال' : 'Could not publish guide', 'error');
+      onToast(lang === 'ar' ? 'تعذر حفظ الشرح' : 'Could not publish guide', 'error');
     } finally {
       setSaving(false);
     }
@@ -132,18 +236,89 @@ export function SeoGuidesView({
       await deleteDoc(doc(db, 'seoGuides', guide.id));
       onGuidesChanged(guide, 'delete');
       if (selectedGuide?.id === guide.id) setSelectedGuide(null);
-      onToast(lang === 'ar' ? 'تم حذف المقال' : 'Guide deleted');
+      onToast(lang === 'ar' ? 'تم حذف الشرح' : 'Guide deleted');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `seoGuides/${guide.id}`);
-      onToast(lang === 'ar' ? 'تعذر حذف المقال' : 'Could not delete guide', 'error');
+      onToast(lang === 'ar' ? 'تعذر حذف الشرح' : 'Could not delete guide', 'error');
     }
+  };
+
+  const renderLinkBanner = (rawUrl?: string) => {
+    if (!rawUrl) return null;
+    const safeUrl = sanitizeExternalUrl(rawUrl);
+    if (!safeUrl) return null;
+    const host = getDomainName(safeUrl);
+    const platform = getPlatformName(safeUrl);
+    const faviconUrl =
+      host && !failedFavicons[host]
+        ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`
+        : null;
+
+    return (
+      <a
+        href={safeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 hover:border-white/20 transition-colors whitespace-nowrap"
+      >
+        <span className="flex items-center gap-1.5 min-w-0">
+          {faviconUrl && host ? (
+            <img
+              src={faviconUrl}
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() =>
+                setFailedFavicons((prev) => (prev[host] ? prev : { ...prev, [host]: true }))
+              }
+              className="w-4 h-4 rounded-sm shrink-0 object-contain bg-white/10"
+            />
+          ) : (
+            <Globe className="w-4 h-4 text-zinc-400 shrink-0" />
+          )}
+          <span className="text-xs font-medium text-zinc-100 truncate">
+            {platform || host || (lang === 'ar' ? 'رابط' : 'Link')}
+          </span>
+          <BadgeCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        </span>
+        <span className="flex items-center gap-1.5 text-[11px] text-zinc-400 shrink-0" dir="ltr">
+          {host && <span className="hidden sm:inline truncate max-w-[140px] font-mono">{host}</span>}
+          <ExternalLink className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+        </span>
+      </a>
+    );
+  };
+
+  const renderLocationPill = (guide: SeoGuide) => {
+    const code = guide.country || 'GLOBAL';
+    const isGlobal = code === 'GLOBAL';
+    const hasSub = Boolean(guide.city && guide.city !== 'ALL' && !isGlobal);
+    const label = formatReelLocation(
+      { country: code, city: guide.city, neighborhood: guide.area },
+      lang
+    );
+    const countryObj = getCountryByCode(code);
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-zinc-300 text-[11px]">
+        {isGlobal ? (
+          <Globe className="w-3 h-3 text-emerald-400 shrink-0" />
+        ) : hasSub ? (
+          <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
+        ) : (
+          <span className="leading-none">{countryObj.flag}</span>
+        )}
+        <span>{label}</span>
+      </span>
+    );
   };
 
   const BackIcon = lang === 'ar' ? ArrowRight : ArrowLeft;
 
   return (
-    <div className="min-h-[100dvh] bg-[#0B0B0F] lg:ps-[220px] pb-24">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 space-y-8">
+    <div className="min-h-[100dvh] bg-[#09090b] lg:ps-[220px] pb-24">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
         {selectedGuide ? (
           <article className="space-y-6 animate-fade-in">
             <button
@@ -155,10 +330,10 @@ export function SeoGuidesView({
               <span>{t.backToGuides}</span>
             </button>
 
-            <div className="rounded-2xl overflow-hidden aspect-[16/9] max-h-[380px] bg-[#14141B] border border-white/10">
+            <div className="rounded-2xl overflow-hidden aspect-[16/9] max-h-[380px] bg-zinc-900/70 border border-white/10">
               <img
                 src={selectedGuide.coverImage}
-                alt={lang === 'ar' ? selectedGuide.titleAr : selectedGuide.titleEn}
+                alt={getGuideTitle(selectedGuide)}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
@@ -166,13 +341,10 @@ export function SeoGuidesView({
 
             <div className="space-y-3 max-w-3xl">
               <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                <span className="text-[#FF3B5C] font-medium">
-                  {lang === 'ar' ? selectedGuide.categoryAr : selectedGuide.categoryEn}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                {renderLocationPill(selectedGuide)}
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-zinc-300 font-mono tabular-nums">
                   <Eye className="w-3.5 h-3.5" />
-                  {formatCompactNumber(selectedGuide.viewsCount)} {t.views}
+                  {formatCompactNumber(selectedGuide.viewsCount || 0)} {t.views}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1">
@@ -182,19 +354,23 @@ export function SeoGuidesView({
               </div>
 
               <h1 className="text-2xl sm:text-3xl font-bold text-white leading-snug text-balance">
-                {lang === 'ar' ? selectedGuide.titleAr : selectedGuide.titleEn}
+                {getGuideTitle(selectedGuide)}
               </h1>
 
               <p className="text-sm text-zinc-400">
                 {selectedGuide.authorName} ·{' '}
-                {new Date(selectedGuide.publishedAt).toLocaleDateString(
-                  lang === 'ar' ? 'ar-MA' : 'en-US'
-                )}
+                {new Date(
+                  selectedGuide.createdAt || selectedGuide.publishedAt || Date.now()
+                ).toLocaleDateString(lang === 'ar' ? 'ar-MA' : 'en-US')}
               </p>
+
+              {selectedGuide.linkUrl && (
+                <div className="pt-1 max-w-md">{renderLinkBanner(selectedGuide.linkUrl)}</div>
+              )}
             </div>
 
             <div className="max-w-3xl space-y-5 pt-4 border-t border-white/10">
-              {(lang === 'ar' ? selectedGuide.contentAr : selectedGuide.contentEn)
+              {getGuideBody(selectedGuide)
                 .split('\n\n')
                 .map((block, idx) => {
                   if (block.startsWith('## ')) {
@@ -205,7 +381,7 @@ export function SeoGuidesView({
                     );
                   }
                   return (
-                    <p key={idx} className="text-[15px] text-zinc-200 leading-8">
+                    <p key={idx} className="text-[15px] text-zinc-200 leading-8 whitespace-pre-line">
                       {block}
                     </p>
                   );
@@ -214,92 +390,93 @@ export function SeoGuidesView({
           </article>
         ) : (
           <>
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
-              <div className="space-y-1.5 max-w-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-5">
+              <div className="space-y-1 max-w-2xl">
                 <h1 className="text-2xl sm:text-3xl font-bold text-white">{t.seoTitle}</h1>
                 <p className="text-sm text-zinc-400 leading-relaxed">{t.seoSubtitle}</p>
               </div>
-              {canManageGuides && (
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(true)}
-                  className="min-h-[42px] inline-flex items-center gap-2 px-4 rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] text-white text-sm font-medium transition-colors whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{t.newGuide}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleOpenComposer}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-white text-sm font-medium shadow-lg shadow-rose-500/20 transition-all whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{lang === 'ar' ? 'نشر شرح' : 'Publish Guide'}</span>
+              </button>
             </div>
 
             <div className="grid md:grid-cols-2 gap-6">
-              {guides.map((guide) => (
-                <article
-                  key={guide.id}
-                  className="group bg-[#14141B] border border-white/10 rounded-2xl overflow-hidden flex flex-col"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleOpenGuide(guide)}
-                    className="aspect-[16/10] overflow-hidden bg-[#1C1C26] text-start"
-                  >
-                    <img
-                      src={guide.coverImage}
-                      alt={lang === 'ar' ? guide.titleAr : guide.titleEn}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  </button>
-                  <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-xs text-zinc-400">
-                        <span className="text-[#FF3B5C] font-medium">
-                          {lang === 'ar' ? guide.categoryAr : guide.categoryEn}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">
-                          {formatCompactNumber(guide.viewsCount)} {t.views}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {guide.readTimeMinutes} {t.minRead}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenGuide(guide)}
-                        className="text-start"
-                      >
-                        <h2 className="text-lg font-semibold text-white group-hover:text-[#FF3B5C] transition-colors leading-snug">
-                          {lang === 'ar' ? guide.titleAr : guide.titleEn}
-                        </h2>
-                      </button>
-                      <p className="text-sm text-zinc-400 leading-relaxed line-clamp-2">
-                        {lang === 'ar' ? guide.excerptAr : guide.excerptEn}
-                      </p>
-                    </div>
+              {guides.map((guide) => {
+                const canDelete =
+                  !guide.isShowcase &&
+                  (canManageGuides || (user && guide.authorId && guide.authorId === user.uid));
 
-                    <div className="flex items-center justify-between pt-3 border-t border-white/5">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenGuide(guide)}
-                        className="text-sm font-medium text-white hover:text-[#FF3B5C] transition-colors"
-                      >
-                        {t.readGuide}
-                      </button>
-                      {canManageGuides && !guide.isShowcase && (
+                return (
+                  <article
+                    key={guide.id}
+                    className="group bg-zinc-900/70 backdrop-blur-sm border border-white/10 rounded-2xl overflow-hidden flex flex-col"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenGuide(guide)}
+                      className="aspect-[16/10] overflow-hidden bg-zinc-950 text-start"
+                    >
+                      <img
+                        src={guide.coverImage}
+                        alt={getGuideTitle(guide)}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </button>
+                    <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5">
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+                          {renderLocationPill(guide)}
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-zinc-300 font-mono tabular-nums text-[11px]">
+                            {formatCompactNumber(guide.viewsCount || 0)} {t.views}
+                          </span>
+                          <span className="text-[11px] tabular-nums">
+                            {guide.readTimeMinutes} {t.minRead}
+                          </span>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => handleDeleteGuide(guide)}
-                          aria-label={t.deleteReel}
-                          className="p-2 rounded-lg text-zinc-400 hover:text-[#FF3B5C] hover:bg-white/5"
+                          onClick={() => handleOpenGuide(guide)}
+                          className="text-start block w-full"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <h2 className="text-base sm:text-lg font-semibold text-white group-hover:text-rose-400 transition-colors leading-snug">
+                            {getGuideTitle(guide)}
+                          </h2>
                         </button>
-                      )}
+                        <p className="text-sm text-zinc-400 leading-relaxed line-clamp-2">
+                          {getGuideExcerpt(guide)}
+                        </p>
+                        {guide.linkUrl && renderLinkBanner(guide.linkUrl)}
+                      </div>
+
+                      <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenGuide(guide)}
+                          className="text-sm font-medium text-white hover:text-rose-400 transition-colors"
+                        >
+                          {t.readGuide}
+                        </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGuide(guide)}
+                            aria-label={t.deleteReel}
+                            className="p-2 rounded-xl text-zinc-400 hover:text-rose-400 hover:bg-white/[0.06] transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           </>
         )}
@@ -340,76 +517,189 @@ export function SeoGuidesView({
           onClick={() => setComposerOpen(false)}
         >
           <div
-            className="w-full max-w-xl bg-[#14141B] border border-white/10 rounded-2xl p-5 max-h-[90vh] overflow-y-auto space-y-4"
+            className="w-full max-w-lg bg-zinc-900/95 backdrop-blur-md border border-white/10 rounded-2xl p-4 sm:p-5 max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-base font-semibold text-white">{t.newGuide}</h3>
+              <h3 className="text-base font-semibold text-white">
+                {lang === 'ar' ? 'نشر شرح جديد' : 'Publish New Guide'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setComposerOpen(false)}
-                className="p-2 rounded-lg hover:bg-white/10 text-zinc-300"
+                aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
+                className="p-2 rounded-xl hover:bg-white/[0.08] text-zinc-300 transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
             <form onSubmit={handleCreateGuide} className="space-y-3">
-              <input
-                type="text"
-                required
-                value={titleAr}
-                onChange={(e) => setTitleAr(e.target.value)}
-                placeholder="عنوان المقال بالعربية *"
-                className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white"
-              />
-              <input
-                type="text"
-                dir="ltr"
-                value={titleEn}
-                onChange={(e) => setTitleEn(e.target.value)}
-                placeholder="Article Title (English)"
-                className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white"
-              />
-              <div className="grid grid-cols-2 gap-3">
+              {/* Title */}
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-400">
+                  {lang === 'ar' ? 'العنوان *' : 'Title *'}
+                </label>
                 <input
                   type="text"
-                  value={categoryAr}
-                  onChange={(e) => setCategoryAr(e.target.value)}
-                  placeholder="التصنيف بالعربية"
-                  className="w-full min-h-[40px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-xs text-white"
-                />
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={categoryEn}
-                  onChange={(e) => setCategoryEn(e.target.value)}
-                  placeholder="Category (EN)"
-                  className="w-full min-h-[40px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-xs text-white"
+                  required
+                  maxLength={140}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={lang === 'ar' ? 'أدخل عنوان الشرح...' : 'Enter guide title...'}
+                  className="w-full min-h-[42px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
                 />
               </div>
-              <textarea
-                required
-                rows={5}
-                value={contentAr}
-                onChange={(e) => setContentAr(e.target.value)}
-                placeholder="محتوى المقال بالعربية (استخدم ## للعناوين الفرعية)"
-                className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl p-3 text-sm text-white resize-none"
-              />
-              <textarea
-                rows={4}
-                dir="ltr"
-                value={contentEn}
-                onChange={(e) => setContentEn(e.target.value)}
-                placeholder="English article content (optional)"
-                className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl p-3 text-sm text-white resize-none"
-              />
-              <button
-                type="submit"
-                disabled={saving}
-                className="w-full min-h-[44px] rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] disabled:opacity-50 text-white text-sm font-semibold"
-              >
-                {saving ? t.loading : t.publishBtn}
-              </button>
+
+              {/* Description / Body */}
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-400">
+                  {lang === 'ar' ? 'الوصف أو نص الشرح *' : 'Description / Guide Text *'}
+                </label>
+                <textarea
+                  required
+                  rows={5}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  placeholder={
+                    lang === 'ar'
+                      ? 'اكتب تفاصيل الشرح هنا (يمكنك استخدام ## للعناوين الفرعية)...'
+                      : 'Write your guide here (use ## for subheadings)...'
+                  }
+                  className="w-full bg-white/[0.04] border border-white/10 rounded-xl p-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 resize-none transition-colors"
+                />
+              </div>
+
+              {/* Target Location: Country / City / Area (Global default) */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-400">
+                  {lang === 'ar' ? 'موقع النشر' : 'Target Location'}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="relative">
+                    <select
+                      value={country}
+                      onChange={(e) => {
+                        setCountry(e.target.value);
+                        setCity('ALL');
+                        setArea('ALL');
+                      }}
+                      aria-label={lang === 'ar' ? 'الدولة' : 'Country'}
+                      className="w-full h-9 appearance-none bg-white/[0.04] border border-white/10 rounded-xl ps-2.5 pe-6 text-xs text-zinc-100 focus:outline-none focus:border-white/25 transition-colors"
+                    >
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code} className="bg-zinc-900 text-zinc-100">
+                          {c.flag} {lang === 'ar' ? c.nameAr : c.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-2" />
+                  </div>
+
+                  <div className="relative">
+                    <select
+                      value={city}
+                      disabled={country === 'GLOBAL' || availableCities.length === 0}
+                      onChange={(e) => {
+                        setCity(e.target.value);
+                        setArea('ALL');
+                      }}
+                      aria-label={lang === 'ar' ? 'المدينة' : 'City'}
+                      className="w-full h-9 appearance-none bg-white/[0.04] border border-white/10 rounded-xl ps-2.5 pe-6 text-xs text-zinc-100 disabled:opacity-45 focus:outline-none focus:border-white/25 transition-colors"
+                    >
+                      <option value="ALL" className="bg-zinc-900 text-zinc-100">
+                        {lang === 'ar' ? 'المدينة' : 'City'}
+                      </option>
+                      {availableCities.map((c) => (
+                        <option key={c.id} value={c.id} className="bg-zinc-900 text-zinc-100">
+                          {lang === 'ar' ? c.nameAr : c.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-2" />
+                  </div>
+
+                  <div className="relative">
+                    <select
+                      value={area}
+                      disabled={country === 'GLOBAL' || city === 'ALL' || availableAreas.length === 0}
+                      onChange={(e) => setArea(e.target.value)}
+                      aria-label={lang === 'ar' ? 'الحي' : 'Area'}
+                      className="w-full h-9 appearance-none bg-white/[0.04] border border-white/10 rounded-xl ps-2.5 pe-6 text-xs text-zinc-100 disabled:opacity-45 focus:outline-none focus:border-white/25 transition-colors"
+                    >
+                      <option value="ALL" className="bg-zinc-900 text-zinc-100">
+                        {lang === 'ar' ? 'الحي' : 'Area'}
+                      </option>
+                      {availableAreas.map((n) => (
+                        <option key={n.id} value={n.id} className="bg-zinc-900 text-zinc-100">
+                          {lang === 'ar' ? n.nameAr : n.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-2" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Optional Link */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-zinc-400">
+                  {lang === 'ar' ? 'رابط (اختياري)' : 'Link (optional)'}
+                </label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder="https://example.com/..."
+                  className="w-full min-h-[42px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
+                />
+                {previewHost && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-200">
+                    {!failedFavicons[previewHost] ? (
+                      <img
+                        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(previewHost)}&sz=64`}
+                        alt=""
+                        aria-hidden="true"
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedFavicons((prev) =>
+                            prev[previewHost] ? prev : { ...prev, [previewHost]: true }
+                          )
+                        }
+                        className="w-3.5 h-3.5 rounded-sm shrink-0 object-contain"
+                      />
+                    ) : (
+                      <Globe className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    )}
+                    <span className="font-medium">{previewPlatform || previewHost}</span>
+                    <BadgeCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  </div>
+                )}
+              </div>
+
+              {formError && (
+                <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
+                  {formError}
+                </p>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(false)}
+                  className="flex-1 min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-sm font-medium text-zinc-100 transition-colors"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="flex-1 min-h-[42px] rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all"
+                >
+                  {saving ? t.loading : t.publishBtn}
+                </button>
+              </div>
             </form>
           </div>
         </div>

@@ -72,22 +72,22 @@ export function ProductSheet({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg bg-[#14141B] border border-white/10 rounded-t-3xl sm:rounded-2xl max-h-[88vh] flex flex-col overflow-hidden animate-sheet-up"
+        className="w-full sm:max-w-lg bg-zinc-900/90 backdrop-blur-md border border-white/10 rounded-t-3xl sm:rounded-2xl max-h-[88vh] flex flex-col overflow-hidden animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mt-3 sm:hidden" />
 
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-          <div className="flex items-center gap-2 text-xs text-[#10B981] font-medium">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
+        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#09090b]/50 backdrop-blur-md">
+          <div className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-medium">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>{getLinkCategoryLabel(reel.linkType, lang)}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl hover:bg-white/10 text-zinc-300"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-300 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -100,10 +100,10 @@ export function ProductSheet({
               src={reel.productImage || reel.posterUrl}
               alt={reel.productTitle}
               referrerPolicy="no-referrer"
-              className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border border-white/10 shrink-0 bg-[#1C1C26]"
+              className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border border-white/10 shrink-0 bg-zinc-800"
             />
             <div className="min-w-0 flex-1 space-y-1.5">
-              <div className="flex items-baseline gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-2xl font-bold text-white font-mono tabular-nums">
                   ${price.toFixed(0)}
                 </span>
@@ -112,7 +112,7 @@ export function ProductSheet({
                     <span className="text-sm text-zinc-500 line-through font-mono tabular-nums">
                       ${origPrice.toFixed(0)}
                     </span>
-                    <span className="text-xs text-[#FF3B5C] font-mono font-semibold">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-500/10 border border-rose-500/25 text-rose-300 font-mono tabular-nums font-semibold">
                       -{discountPct}% {t.off}
                     </span>
                   </>
@@ -121,20 +121,18 @@ export function ProductSheet({
               <p className="text-xs text-zinc-400 font-mono tabular-nums">
                 ≈ {(price * USD_TO_MAD_RATE).toFixed(0)} MAD
               </p>
-              <h2 className="text-sm sm:text-base font-semibold text-white leading-snug">
+              <h2 className="text-sm sm:text-base font-semibold text-zinc-100 leading-snug">
                 {reel.productTitle}
               </h2>
-              <div className="flex items-center gap-2 text-xs text-zinc-400 flex-wrap">
-                <span className="inline-flex items-center gap-0.5 text-amber-400 font-mono tabular-nums">
-                  <Star className="w-3.5 h-3.5 fill-amber-400" />
+              <div className="flex items-center gap-1.5 text-xs text-zinc-400 flex-wrap">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-300 font-mono tabular-nums text-[11px]">
+                  <Star className="w-3 h-3 fill-amber-400" />
                   {rating.toFixed(1)}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
+                <span className="px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-zinc-300 font-mono tabular-nums text-[11px]">
                   {formatCompactNumber(sold)} {t.sold}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className="text-[#10B981]">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 tabular-nums text-[11px]">
                   {t.inStock} ({stock})
                 </span>
               </div>
@@ -162,11 +160,11 @@ export function ProductSheet({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-dashed border-white/25 text-xs font-mono font-semibold text-white"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/15 text-xs font-mono font-semibold text-zinc-100 transition-colors"
               >
                 <span>{reel.promoCode}</span>
                 {copiedPromo ? (
-                  <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
                 ) : (
                   <Copy className="w-3.5 h-3.5 text-zinc-300" />
                 )}
@@ -188,8 +186,8 @@ export function ProductSheet({
                       onClick={() => setSelectedVariant(variant)}
                       className={`min-h-[36px] px-3.5 rounded-xl text-xs font-medium border transition-colors ${
                         active
-                          ? 'bg-[#FF3B5C]/15 border-[#FF3B5C] text-white'
-                          : 'bg-[#0B0B0F] border-white/10 text-zinc-300 hover:bg-white/5'
+                          ? 'bg-rose-500/15 border-rose-500/50 text-white'
+                          : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.08]'
                       }`}
                     >
                       {variant}
@@ -203,12 +201,12 @@ export function ProductSheet({
           {/* Quantity */}
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-400">{t.quantity}</span>
-            <div className="inline-flex items-center gap-3 bg-[#0B0B0F] border border-white/10 rounded-xl p-1">
+            <div className="inline-flex items-center gap-3 bg-white/[0.04] border border-white/10 rounded-xl p-1">
               <button
                 type="button"
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                 aria-label="Decrease quantity"
-                className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white"
+                className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white transition-colors"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -219,7 +217,7 @@ export function ProductSheet({
                 type="button"
                 onClick={() => setQuantity((q) => Math.min(stock, q + 1))}
                 aria-label="Increase quantity"
-                className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white"
+                className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -234,7 +232,7 @@ export function ProductSheet({
                 onClose();
                 onWatchReel(reel.id);
               }}
-              className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-zinc-200 border border-white/10"
+              className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-100 border border-white/10 transition-colors"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{t.watchReel}</span>
@@ -242,7 +240,7 @@ export function ProductSheet({
             <button
               type="button"
               onClick={() => onVisitExternalOffer(reel)}
-              className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-zinc-200 border border-white/10"
+              className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-100 border border-white/10 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>{t.visitOffer}</span>
@@ -251,11 +249,11 @@ export function ProductSheet({
         </div>
 
         {/* Sticky Bottom CTA Bar */}
-        <div className="p-3.5 border-t border-white/10 bg-[#0B0B0F] flex items-center gap-2.5 pb-safe">
+        <div className="p-3.5 border-t border-white/10 bg-[#09090b]/80 backdrop-blur-md flex items-center gap-2.5 pb-safe">
           <button
             type="button"
             onClick={() => onAddToCart(reel, selectedVariant, quantity)}
-            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-100 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
           >
             <ShoppingBag className="w-4 h-4" />
             <span>{t.addToCart}</span>
@@ -263,7 +261,7 @@ export function ProductSheet({
           <button
             type="button"
             onClick={() => onBuyNow(reel, selectedVariant, quantity)}
-            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
+            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-white text-xs sm:text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all whitespace-nowrap tabular-nums"
           >
             <span>
               {t.buyNow} · ${(price * quantity).toFixed(0)}

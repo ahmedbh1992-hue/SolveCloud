@@ -113,22 +113,25 @@ export function CommentsDrawer({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg bg-[#14141B] border border-white/10 rounded-t-3xl sm:rounded-2xl h-[70vh] sm:h-[600px] flex flex-col animate-sheet-up"
+        className="w-full sm:max-w-lg bg-zinc-900/90 backdrop-blur-md border border-white/10 rounded-t-3xl sm:rounded-2xl h-[70vh] sm:h-[600px] flex flex-col animate-sheet-up overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mt-3 sm:hidden" />
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#09090b]/50 backdrop-blur-md">
           <div className="flex items-center gap-2">
-            <MessageCircle className="w-4 h-4 text-[#FF3B5C]" />
-            <h3 className="text-sm font-semibold text-white">
-              {t.comments} · <span className="tabular-nums font-mono">{comments.length || reel.commentsCount}</span>
+            <MessageCircle className="w-4 h-4 text-rose-400" />
+            <h3 className="text-sm font-semibold text-zinc-100 inline-flex items-center gap-2">
+              <span>{t.comments}</span>
+              <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[11px] text-zinc-300 tabular-nums font-mono">
+                {comments.length || reel.commentsCount}
+              </span>
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl hover:bg-white/10 text-zinc-300"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-300 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -164,7 +167,7 @@ export function CommentsDrawer({
 
         <form
           onSubmit={handleSubmit}
-          className="p-3.5 border-t border-white/10 flex items-center gap-2 pb-safe bg-[#0B0B0F]/80"
+          className="p-3.5 border-t border-white/10 flex items-center gap-2 pb-safe bg-[#09090b]/80 backdrop-blur-md"
         >
           <input
             type="text"
@@ -172,12 +175,12 @@ export function CommentsDrawer({
             onChange={(e) => setText(e.target.value)}
             placeholder={user ? t.addCommentPlaceholder : t.signInPrompt}
             maxLength={500}
-            className="flex-1 min-h-[42px] bg-[#1C1C26] border border-white/10 rounded-xl px-3.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#FF3B5C]"
+            className="flex-1 min-h-[42px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
           />
           <button
             type="submit"
             disabled={submitting || (!text.trim() && !!user)}
-            className="min-h-[42px] min-w-[42px] px-4 rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] disabled:opacity-50 text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors"
+            className="min-h-[42px] min-w-[42px] px-4 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-white text-sm font-medium flex items-center justify-center gap-1.5 shadow-lg shadow-rose-500/20 transition-all"
           >
             <Send className="w-4 h-4" />
             <span className="hidden sm:inline">{t.postComment}</span>

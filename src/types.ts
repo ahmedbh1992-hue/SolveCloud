@@ -34,7 +34,10 @@ export interface UserProfile {
   username: string;
   photoURL: string;
   bio: string;
-  role: 'user' | 'moderator' | 'admin';
+  role: 'user' | 'moderator' | 'admin' | 'owner';
+  isSuperAdmin?: boolean;
+  isVerified?: boolean;
+  isBanned?: boolean;
   followersCount: number;
   followingIds: string[];
   savedReelIds: string[];
@@ -54,9 +57,13 @@ export interface ReelPost {
   authorAvatar: string;
   authorVerified?: boolean;
   videoUrl: string;
+  mediaType?: MediaType;
+  embedUrl?: string;
   posterUrl?: string;
   caption: string;
   country: string; // ISO code or 'GLOBAL'
+  city?: string;
+  neighborhood?: string;
   category: string;
   productTitle: string;
   productImage: string;
@@ -66,6 +73,7 @@ export interface ReelPost {
   isVerifiedLink: boolean;
   // TikTok Shop fields (optional so existing Firestore docs remain valid)
   priceUsd?: number;
+  priceLabel?: string;
   originalPriceUsd?: number;
   rating?: number;
   soldCount?: number;
@@ -76,16 +84,34 @@ export interface ReelPost {
   commentsCount: number;
   savesCount: number;
   viewsCount: number;
-  // 25 free clicks + paid recharge credits
+  // Click counter (starts at 0) + free banner limit (defaults to 10)
+  clicks?: number;
+  clickLimit?: number;
+  bannerActive?: boolean;
   freeClicksRemaining: number;
   paidClicksRemaining: number;
   clicksUsed: number;
+  priceVotes?: PriceVotes;
+  status?: ReelStatus;
+  isPaused?: boolean;
   isBannerActive: boolean;
   isHidden?: boolean;
   isShowcase?: boolean;
   isLocal?: boolean;
   createdAt: number;
 }
+
+export type PriceVoteOption = 'deal' | 'fair' | 'high';
+
+export interface PriceVotes {
+  deal: number;
+  fair: number;
+  high: number;
+}
+
+export type ReelStatus = 'active' | 'paused';
+
+export type MediaType = 'youtube' | 'shorts' | 'video';
 
 export interface ReelComment {
   id: string;
@@ -112,10 +138,18 @@ export interface SeoGuide {
   categoryAr: string;
   categoryEn: string;
   coverImage: string;
+  authorId?: string;
   authorName: string;
+  title?: string;
+  body?: string;
+  linkUrl?: string;
+  country?: string;
+  city?: string;
+  area?: string;
   readTimeMinutes: number;
   viewsCount: number;
   publishedAt: number;
+  createdAt?: number;
   isShowcase?: boolean;
 }
 
@@ -174,6 +208,37 @@ export interface ChatMessage {
   createdAt: number;
 }
 
+export type EscrowStatus = 'open' | 'in_review' | 'completed' | 'disputed';
+
+export type EscrowSenderRole = 'buyer' | 'seller' | 'admin' | 'moderator';
+
+export interface EscrowChat {
+  id: string;
+  type?: 'escrow' | 'banner_activation';
+  reelId: string;
+  reelTitle: string;
+  priceText: string;
+  offerUrl: string;
+  buyerId: string;
+  buyerName: string;
+  sellerId: string;
+  sellerName: string;
+  status: EscrowStatus;
+  lastMessage?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EscrowMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: EscrowSenderRole;
+  text: string;
+  imageUrl?: string;
+  createdAt: number;
+}
+
 export interface ModeratorEntry {
   email: string;
   displayName?: string;
@@ -189,6 +254,12 @@ export interface CountryOption {
   flag: string;
   nameAr: string;
   nameEn: string;
+}
+
+export interface LocationFilter {
+  country: string; // ISO code or 'GLOBAL'
+  city: string; // city id or 'ALL'
+  neighborhood: string; // neighborhood id or 'ALL'
 }
 
 export interface CartItem {

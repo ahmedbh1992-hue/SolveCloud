@@ -68,19 +68,19 @@ export function ReportModal({ reel, user, lang, onClose, onSubmitted }: ReportMo
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md bg-[#14141B] border border-white/10 rounded-t-3xl sm:rounded-2xl p-5 animate-sheet-up"
+        className="w-full sm:max-w-md bg-zinc-900/90 backdrop-blur-md border border-white/10 rounded-t-3xl sm:rounded-2xl p-5 animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between pb-3 border-b border-white/10">
           <div className="flex items-center gap-2">
-            <Flag className="w-4 h-4 text-[#FF3B5C]" />
-            <h3 className="text-base font-semibold text-white">{t.reportTitle}</h3>
+            <Flag className="w-4 h-4 text-rose-400" />
+            <h3 className="text-base font-semibold text-zinc-100">{t.reportTitle}</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl hover:bg-white/10 text-zinc-300"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-300 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -97,8 +97,8 @@ export function ReportModal({ reel, user, lang, onClose, onSubmitted }: ReportMo
                   onClick={() => setReason(item)}
                   className={`w-full text-start px-3.5 py-2.5 rounded-xl text-sm border transition-colors ${
                     reason === item
-                      ? 'bg-[#FF3B5C]/15 border-[#FF3B5C] text-white'
-                      : 'bg-[#0B0B0F] border-white/10 text-zinc-300 hover:bg-white/5'
+                      ? 'bg-rose-500/15 border-rose-500/50 text-white font-medium'
+                      : 'bg-white/[0.03] border-white/10 text-zinc-300 hover:bg-white/[0.06]'
                   }`}
                 >
                   {item}
@@ -114,7 +114,7 @@ export function ReportModal({ reel, user, lang, onClose, onSubmitted }: ReportMo
               onChange={(e) => setDetails(e.target.value)}
               rows={3}
               maxLength={500}
-              className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl p-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#FF3B5C] resize-none"
+              className="w-full bg-white/[0.04] border border-white/10 rounded-xl p-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 resize-none transition-colors"
             />
           </div>
 
@@ -122,14 +122,14 @@ export function ReportModal({ reel, user, lang, onClose, onSubmitted }: ReportMo
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 min-h-[44px] rounded-xl bg-white/10 hover:bg-white/15 text-sm font-medium text-white transition-colors"
+              className="flex-1 min-h-[44px] rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-sm font-medium text-zinc-100 transition-colors"
             >
               {t.cancel}
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="flex-1 min-h-[44px] rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] disabled:opacity-50 text-sm font-medium text-white transition-colors"
+              className="flex-1 min-h-[44px] rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-sm font-medium text-white shadow-lg shadow-rose-500/20 transition-all"
             >
               {t.submitReport}
             </button>

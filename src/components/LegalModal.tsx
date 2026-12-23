@@ -21,24 +21,24 @@ export function LegalModal({ docType, lang, onClose }: LegalModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-xl bg-[#14141B] border border-white/10 rounded-t-3xl sm:rounded-2xl max-h-[85vh] flex flex-col animate-sheet-up"
+        className="w-full sm:max-w-xl bg-zinc-900/90 backdrop-blur-md border border-white/10 rounded-t-3xl sm:rounded-2xl max-h-[85vh] flex flex-col animate-sheet-up overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 bg-[#09090b]/50 backdrop-blur-md">
           <div className="flex items-center gap-2.5">
-            <FileText className="w-5 h-5 text-[#FF3B5C]" />
+            <FileText className="w-5 h-5 text-rose-400" />
             <div>
-              <h2 className="text-base font-semibold text-white">
+              <h2 className="text-base font-semibold text-zinc-100">
                 {lang === 'ar' ? doc.titleAr : doc.titleEn}
               </h2>
-              <p className="text-xs text-zinc-400 font-mono">{doc.updatedAt}</p>
+              <p className="text-xs text-zinc-400 font-mono tabular-nums">{doc.updatedAt}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-white/10 text-zinc-300"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-300 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>

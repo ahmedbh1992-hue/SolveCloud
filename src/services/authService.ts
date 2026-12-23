@@ -1,5 +1,15 @@
+import { doc, setDoc } from 'firebase/firestore';
 import type { Language, UserProfile } from '../types';
+import { db } from '../lib/firebase';
 import { detectDevice } from '../lib/device';
+import {
+  OWNER_EMAIL,
+  OWNER_UID,
+  OWNER_USERNAME,
+  isOwnerUser,
+  isPrimaryOwnerIdentity,
+  normalizeUserRole,
+} from '../lib/roles';
 
 const USERS_STORAGE_KEY = 'solvereels_auth_users_v1';
 const SESSION_STORAGE_KEY = 'solvereels_auth_session_v1';
@@ -22,6 +32,7 @@ export type AuthErrorCode =
   | 'USERNAME_TAKEN'
   | 'USER_NOT_FOUND'
   | 'WRONG_PASSWORD'
+  | 'USER_BANNED'
   | 'STORAGE_ERROR';
 
 export interface AuthResult {
@@ -85,7 +96,7 @@ export function isValidUsername(raw: string): boolean {
 
 function stripSecrets(stored: StoredAuthUser): UserProfile {
   const { passwordHash: _hash, passwordSalt: _salt, ...safe } = stored;
-  return safe;
+  return normalizeUserRole(safe);
 }
 
 function readUsers(): StoredAuthUser[] {
@@ -217,6 +228,17 @@ export async function registerUser(params: {
     };
   }
 
+  if (username === OWNER_USERNAME) {
+    return {
+      ok: false,
+      errorCode: 'USERNAME_TAKEN',
+      error:
+        lang === 'ar'
+          ? 'اسم المستخدم محجوز للنظام، يرجى اختيار اسم آخر.'
+          : 'This username is reserved. Please choose another.',
+    };
+  }
+
   const users = readUsers();
   if (users.some((u) => u.username.toLowerCase() === username)) {
     return {
@@ -281,6 +303,8 @@ export async function registerUser(params: {
 
   writeSession({ uid, username, signedInAt: now });
   const safeUser = stripSecrets(newUser);
+  // Best-effort sync to Firestore users/{uid} so Admin panel can manage users
+  setDoc(doc(db, 'users', uid), safeUser, { merge: true }).catch(() => {});
   emitAuth(safeUser);
   return { ok: true, user: safeUser };
 }
@@ -317,6 +341,80 @@ export async function loginUser(params: {
   }
 
   const users = readUsers();
+
+  // Dedicated Owner / Super Admin login: Admin1 (case-insensitive) / 271292
+  if (username === OWNER_USERNAME && password === '271292') {
+    const now = Date.now();
+    const deviceInfo = detectDevice(lang);
+    const existingIdx = users.findIndex(
+      (u) =>
+        u.uid === OWNER_UID ||
+        u.username.toLowerCase() === OWNER_USERNAME ||
+        u.email?.toLowerCase() === OWNER_EMAIL
+    );
+    const salt = existingIdx >= 0 ? users[existingIdx].passwordSalt : generateRandomHex(16);
+    let hash = existingIdx >= 0 ? users[existingIdx].passwordHash : '';
+    try {
+      hash = await hashPasswordSha256(password, salt);
+    } catch {
+      hash = 'admin_session';
+    }
+
+    const existing = existingIdx >= 0 ? users[existingIdx] : undefined;
+    const ownerUser: StoredAuthUser = {
+      uid: OWNER_UID,
+      email: existing?.email || 'Admin1@darreels.app',
+      displayName: existing?.displayName || 'Admin1',
+      username: 'Admin1',
+      photoURL: existing?.photoURL || '',
+      bio: existing?.bio || '',
+      role: 'owner',
+      isSuperAdmin: true,
+      isVerified: true,
+      isBanned: false,
+      followersCount: existing?.followersCount || 0,
+      followingIds: existing?.followingIds || [],
+      savedReelIds: existing?.savedReelIds || [],
+      extraClickCredits: existing?.extraClickCredits || 0,
+      totalWithdrawnUsd: existing?.totalWithdrawnUsd || 0,
+      deviceInfo,
+      lastLoginAt: now,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+      passwordSalt: salt,
+      passwordHash: hash,
+    };
+
+    if (existingIdx >= 0) {
+      users[existingIdx] = ownerUser;
+      writeUsers(users);
+    } else {
+      writeUsers([ownerUser, ...users]);
+    }
+
+    writeSession({ uid: ownerUser.uid, username: ownerUser.username, signedInAt: now });
+    const safeOwner = stripSecrets(ownerUser);
+
+    // Best-effort sync of protected Owner status to Firestore users/{uid}
+    setDoc(
+      doc(db, 'users', safeOwner.uid),
+      {
+        ...safeOwner,
+        email: safeOwner.email || 'Admin1@darreels.app',
+        username: 'Admin1',
+        role: 'owner',
+        isSuperAdmin: true,
+        isVerified: true,
+        isBanned: false,
+        lastLoginAt: now,
+      },
+      { merge: true }
+    ).catch(() => {});
+
+    emitAuth(safeOwner);
+    return { ok: true, user: safeOwner };
+  }
+
   const idx = users.findIndex((u) => u.username.toLowerCase() === username);
   if (idx === -1) {
     return {
@@ -330,6 +428,17 @@ export async function loginUser(params: {
   }
 
   const matched = users[idx];
+  if (matched.isBanned && !isPrimaryOwnerIdentity(matched)) {
+    return {
+      ok: false,
+      errorCode: 'USER_BANNED',
+      error:
+        lang === 'ar'
+          ? 'تم حظر هذا الحساب من قبل الإدارة.'
+          : 'This account has been banned by an administrator.',
+    };
+  }
+
   let candidateHash = '';
   try {
     candidateHash = await hashPasswordSha256(password, matched.passwordSalt);
@@ -366,6 +475,9 @@ export async function loginUser(params: {
   writeSession({ uid: updated.uid, username: updated.username, signedInAt: now });
 
   const safeUser = stripSecrets(updated);
+  setDoc(doc(db, 'users', safeUser.uid), { ...safeUser, lastLoginAt: now }, { merge: true }).catch(
+    () => {}
+  );
   emitAuth(safeUser);
   return { ok: true, user: safeUser };
 }
@@ -433,6 +545,112 @@ export function updateStoredUserProfile(
   }
 
   const safeUser = stripSecrets(updated);
+  setDoc(doc(db, 'users', uid), { ...safeUser, updatedAt: updated.updatedAt }, { merge: true }).catch(
+    () => {}
+  );
   emitAuth(safeUser);
   return { ok: true, user: safeUser };
+}
+
+export function listStoredUsers(): UserProfile[] {
+  return readUsers().map(stripSecrets);
+}
+
+export function updateStoredUserAdminFields(
+  uid: string,
+  updates: {
+    isBanned?: boolean;
+    isVerified?: boolean;
+    role?: UserProfile['role'];
+    isSuperAdmin?: boolean;
+  }
+): UserProfile | null {
+  const users = readUsers();
+  const idx = users.findIndex((u) => u.uid === uid);
+  if (idx === -1) return null;
+  const current = users[idx];
+  const targetIsOwner = isOwnerUser(current);
+
+  // Hard protection: never demote, change role of, or ban the Owner account.
+  const nextRole: UserProfile['role'] = targetIsOwner
+    ? 'owner'
+    : updates.role !== undefined
+    ? updates.role === 'owner'
+      ? current.role
+      : updates.role
+    : current.role;
+  const nextIsSuperAdmin = targetIsOwner ? true : false;
+  const nextIsBanned = targetIsOwner
+    ? false
+    : updates.isBanned !== undefined
+    ? updates.isBanned
+    : current.isBanned;
+  const nextIsVerified = targetIsOwner
+    ? true
+    : updates.isVerified !== undefined
+    ? updates.isVerified
+    : current.isVerified;
+
+  const updated: StoredAuthUser = {
+    ...current,
+    role: nextRole,
+    isSuperAdmin: nextIsSuperAdmin,
+    isBanned: nextIsBanned,
+    isVerified: nextIsVerified,
+    updatedAt: Date.now(),
+  };
+  users[idx] = updated;
+  writeUsers(users);
+  const safe = stripSecrets(updated);
+  const session = readSession();
+  if (session && session.uid === uid) {
+    emitAuth(safe);
+  }
+  return safe;
+}
+
+/**
+ * Applies live Firestore snapshot updates (role, isSuperAdmin, isVerified, isBanned)
+ * to the local cached session without writing back to Firestore.
+ */
+export function applyRemoteUserPatch(
+  uid: string,
+  patch: Partial<Pick<UserProfile, 'role' | 'isSuperAdmin' | 'isVerified' | 'isBanned' | 'email'>>
+): UserProfile | null {
+  const users = readUsers();
+  const idx = users.findIndex((u) => u.uid === uid);
+  if (idx === -1) return null;
+  const current = users[idx];
+  const targetIsOwner = isPrimaryOwnerIdentity(current) || isPrimaryOwnerIdentity(patch);
+
+  const nextRole: UserProfile['role'] = targetIsOwner
+    ? 'owner'
+    : patch.role && patch.role !== 'owner'
+    ? patch.role
+    : current.role === 'owner'
+    ? 'owner'
+    : patch.role || 'user';
+  const nextIsSuperAdmin = targetIsOwner ? true : false;
+  const nextIsBanned = targetIsOwner ? false : Boolean(patch.isBanned);
+  const nextIsVerified = targetIsOwner ? true : Boolean(patch.isVerified ?? current.isVerified);
+
+  const changed =
+    current.role !== nextRole ||
+    Boolean(current.isSuperAdmin) !== nextIsSuperAdmin ||
+    Boolean(current.isBanned) !== nextIsBanned ||
+    Boolean(current.isVerified) !== nextIsVerified;
+
+  if (!changed) return stripSecrets(current);
+
+  const updated: StoredAuthUser = {
+    ...current,
+    role: nextRole,
+    isSuperAdmin: nextIsSuperAdmin,
+    isBanned: nextIsBanned,
+    isVerified: nextIsVerified,
+    updatedAt: Date.now(),
+  };
+  users[idx] = updated;
+  writeUsers(users);
+  return stripSecrets(updated);
 }

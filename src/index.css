@@ -2,13 +2,13 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-coral: #FF3B5C;
-  --color-coral-hover: #E62E4D;
-  --color-emerald-verify: #10B981;
-  --color-obsidian: #0B0B0F;
-  --color-surface: #14141B;
-  --color-surface-elevated: #1C1C26;
-  --color-hairline: rgba(255, 255, 255, 0.08);
+  --color-coral: #f43f5e;
+  --color-coral-hover: #e11d48;
+  --color-emerald-verify: #10b981;
+  --color-obsidian: #09090b;
+  --color-surface: #18181b;
+  --color-surface-elevated: #27272a;
+  --color-hairline: rgba(255, 255, 255, 0.1);
   --font-sans: "Cairo", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-display: "Plus Jakarta Sans", "Cairo", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
@@ -19,8 +19,8 @@
   body,
   #root {
     height: 100%;
-    background-color: #0B0B0F;
-    color: #F5F5F7;
+    background-color: #09090b;
+    color: #f4f4f5;
     font-family: "Cairo", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     -webkit-tap-highlight-color: transparent;
   }

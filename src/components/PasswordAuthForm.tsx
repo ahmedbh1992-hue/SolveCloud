@@ -96,14 +96,14 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
   return (
     <form onSubmit={handleSubmit} className="space-y-4 text-start" autoComplete="on">
       {/* Detected Device Indicator */}
-      <div className="flex items-center gap-3 p-3 rounded-xl bg-[#0B0B0F] border border-white/10">
-        <div className="w-9 h-9 rounded-xl bg-[#10B981]/15 text-[#10B981] flex items-center justify-center shrink-0">
+      <div className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.03] border border-white/10">
+        <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
           <DeviceIcon className="w-4 h-4" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-white truncate">{device.model}</span>
-            <span className="text-[11px] font-medium text-[#10B981] shrink-0">
+            <span className="text-xs font-semibold text-zinc-100 truncate">{device.model}</span>
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 shrink-0">
               {deviceTypeLabel}
             </span>
           </div>
@@ -114,15 +114,17 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
       </div>
 
       {/* Mode Switch */}
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0B0B0F] border border-white/10">
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-white/[0.03] border border-white/10">
         <button
           type="button"
           onClick={() => {
             setMode('signin');
             setErrorText('');
           }}
-          className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
-            mode === 'signin' ? 'bg-[#FF3B5C] text-white' : 'text-zinc-400 hover:text-white'
+          className={`min-h-[40px] rounded-xl text-xs font-semibold transition-all ${
+            mode === 'signin'
+              ? 'bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-md shadow-rose-500/20'
+              : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
           }`}
         >
           {lang === 'ar' ? 'تسجيل الدخول' : 'Sign In'}
@@ -133,8 +135,10 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
             setMode('signup');
             setErrorText('');
           }}
-          className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
-            mode === 'signup' ? 'bg-[#FF3B5C] text-white' : 'text-zinc-400 hover:text-white'
+          className={`min-h-[40px] rounded-xl text-xs font-semibold transition-all ${
+            mode === 'signup'
+              ? 'bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-md shadow-rose-500/20'
+              : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
           }`}
         >
           {lang === 'ar' ? 'إنشاء حساب جديد' : 'Create Account'}
@@ -160,7 +164,7 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
                 setErrorText('');
               }}
               placeholder={lang === 'ar' ? 'مثال: أحمد بنعلي' : 'e.g. Alex Carter'}
-              className="w-full min-h-[46px] bg-[#0B0B0F] border border-white/10 rounded-xl ps-10 pe-3.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
+              className="w-full min-h-[46px] bg-white/[0.04] border border-white/10 rounded-xl ps-10 pe-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
             />
           </div>
         </div>
@@ -174,8 +178,10 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
           </label>
           {showAvailability && (
             <span
-              className={`text-[11px] font-medium inline-flex items-center gap-1 ${
-                usernameFree ? 'text-[#10B981]' : 'text-[#FF3B5C]'
+              className={`text-[11px] font-medium inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+                usernameFree
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                  : 'bg-rose-500/10 border-rose-500/25 text-rose-300'
               }`}
             >
               {usernameFree ? (
@@ -209,7 +215,7 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
               setErrorText('');
             }}
             placeholder="ahmed_reels"
-            className="w-full min-h-[46px] bg-[#0B0B0F] border border-white/10 rounded-xl ps-10 pe-3.5 text-sm text-white font-mono placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
+            className="w-full min-h-[46px] bg-white/[0.04] border border-white/10 rounded-xl ps-10 pe-3.5 text-sm text-zinc-100 font-mono placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
           />
         </div>
         {mode === 'signup' && (
@@ -240,13 +246,13 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
               setErrorText('');
             }}
             placeholder="••••••••"
-            className="w-full min-h-[46px] bg-[#0B0B0F] border border-white/10 rounded-xl ps-10 pe-11 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
+            className="w-full min-h-[46px] bg-white/[0.04] border border-white/10 rounded-xl ps-10 pe-11 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
           />
           <button
             type="button"
             onClick={() => setShowPassword((s) => !s)}
             aria-label={showPassword ? 'Hide password' : 'Show password'}
-            className="absolute top-1/2 -translate-y-1/2 end-2.5 p-1.5 rounded-lg text-zinc-400 hover:text-white"
+            className="absolute top-1/2 -translate-y-1/2 end-2.5 p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 transition-colors"
           >
             {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
@@ -254,7 +260,7 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
       </div>
 
       <p className="text-[11px] text-zinc-500 flex items-center gap-1.5">
-        <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
         <span>
           {lang === 'ar'
             ? 'تُشفّر كلمة المرور بـ SHA-256 وتُحفظ جلستك تلقائياً على هذا الجهاز.'
@@ -263,7 +269,7 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
       </p>
 
       {errorText && (
-        <div className="flex items-start gap-2 rounded-xl bg-[#FF3B5C]/10 border border-[#FF3B5C]/30 px-3 py-2.5 text-xs text-[#FF3B5C]">
+        <div className="flex items-start gap-2 rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2.5 text-xs text-rose-300">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span className="leading-relaxed">{errorText}</span>
         </div>
@@ -272,7 +278,7 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
       <button
         type="submit"
         disabled={submitting}
-        className="w-full min-h-[46px] rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+        className="w-full min-h-[46px] rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all"
       >
         {submitting
           ? lang === 'ar'

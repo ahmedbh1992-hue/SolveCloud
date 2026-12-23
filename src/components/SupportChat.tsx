@@ -119,7 +119,7 @@ export function SupportChat({
   };
 
   return (
-    <div className="flex flex-col h-[460px] bg-[#0B0B0F] border border-white/10 rounded-2xl overflow-hidden">
+    <div className="flex flex-col h-[460px] bg-zinc-900/70 backdrop-blur-sm border border-white/10 rounded-2xl overflow-hidden">
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {messages.length === 0 ? (
           <p className="text-sm text-zinc-500 text-center py-14">{t.allCaughtUp}</p>
@@ -134,8 +134,8 @@ export function SupportChat({
                 <div
                   className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm space-y-2 ${
                     mine
-                      ? 'bg-[#FF3B5C] text-white'
-                      : 'bg-[#1C1C26] text-zinc-100 border border-white/10'
+                      ? 'bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-md shadow-rose-500/20'
+                      : 'bg-white/[0.06] text-zinc-100 border border-white/10'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-[10px] opacity-80">
@@ -164,16 +164,16 @@ export function SupportChat({
       </div>
 
       {imageUrl && (
-        <div className="px-4 py-2 border-t border-white/10 bg-[#14141B] flex items-center gap-3">
+        <div className="px-4 py-2 border-t border-white/10 bg-[#09090b]/60 backdrop-blur-md flex items-center gap-3">
           <img
             src={imageUrl}
             alt="Preview"
-            className="w-12 h-12 rounded-lg object-cover border border-white/15"
+            className="w-12 h-12 rounded-xl object-cover border border-white/15"
           />
           <button
             type="button"
             onClick={() => setImageUrl('')}
-            className="text-xs text-[#FF3B5C] hover:underline flex items-center gap-1"
+            className="text-xs text-rose-400 hover:underline flex items-center gap-1"
           >
             <X className="w-3.5 h-3.5" />
             <span>{t.cancel}</span>
@@ -183,9 +183,9 @@ export function SupportChat({
 
       <form
         onSubmit={handleSend}
-        className="p-3 border-t border-white/10 bg-[#14141B] flex items-center gap-2"
+        className="p-3 border-t border-white/10 bg-[#09090b]/80 backdrop-blur-md flex items-center gap-2"
       >
-        <label className="cursor-pointer min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 shrink-0">
+        <label className="cursor-pointer min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-200 shrink-0 transition-colors">
           <ImageIcon className="w-4 h-4" />
           <input
             type="file"
@@ -201,12 +201,12 @@ export function SupportChat({
           onChange={(e) => setText(e.target.value)}
           placeholder={uploading ? t.uploading : t.typeMessage}
           maxLength={1000}
-          className="flex-1 min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#FF3B5C]"
+          className="flex-1 min-h-[42px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
         />
         <button
           type="submit"
           disabled={sending || uploading || (!text.trim() && !imageUrl)}
-          className="min-h-[42px] px-4 rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] disabled:opacity-50 text-white text-sm font-medium flex items-center gap-1.5 shrink-0"
+          className="min-h-[42px] px-4 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-white text-sm font-medium flex items-center gap-1.5 shrink-0 shadow-lg shadow-rose-500/20 transition-all"
         >
           <Send className="w-4 h-4" />
           <span className="hidden sm:inline">{t.sendMessage}</span>

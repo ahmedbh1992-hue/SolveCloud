@@ -7,15 +7,30 @@ import {
   Image as ImageIcon,
   X,
   CheckCircle2,
+  MapPin,
+  ChevronDown,
 } from 'lucide-react';
 import { addDoc, collection, doc, updateDoc } from 'firebase/firestore';
 import type { Language, ReelPost, UserProfile } from '../types';
 import { COUNTRIES } from '../lib/countries';
-import { uploadToCloudinary, type UploadProgressInfo } from '../lib/cloudinary';
+import {
+  formatReelLocation,
+  getCitiesByCountry,
+  getNeighborhoodsByCity,
+} from '../data/locations';
+import {
+  CloudinaryUploadError,
+  DAILY_VIDEO_UPLOAD_LIMIT,
+  getRemainingDailyVideoUploads,
+  uploadToCloudinary,
+  type UploadProgressInfo,
+} from '../lib/cloudinary';
 import { sanitizeExternalUrl, verifyOfferLink } from '../lib/linkVerifier';
+import { hasAdminAccess, isOwnerUser } from '../lib/roles';
+import { isPureNumericPrice } from '../lib/price';
+import { parseVideoUrl } from '../lib/videoUrl';
 import {
   db,
-  FREE_CLICKS_PER_POST,
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
@@ -29,10 +44,9 @@ interface PublishModalProps {
   onRequireAuth: () => void;
   onPublished: (reel: ReelPost) => void;
   onCancel: () => void;
+  onAuthSuccess?: (user: UserProfile) => void;
   onToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
-
-const CATEGORIES = ['Tech', 'Beauty', 'Fashion', 'Apps', 'Finance', 'Lifestyle', 'Gaming', 'Education'];
 
 export function PublishModal({
   lang,
@@ -41,44 +55,73 @@ export function PublishModal({
   onRequireAuth,
   onPublished,
   onCancel,
+  onAuthSuccess,
   onToast,
 }: PublishModalProps) {
   const t = getTranslations(lang);
   const [caption, setCaption] = useState(editingReel?.caption || '');
   const [videoUrl, setVideoUrl] = useState(editingReel?.videoUrl || '');
-  const [posterUrl, setPosterUrl] = useState(editingReel?.posterUrl || '');
-  const [productImage, setProductImage] = useState(editingReel?.productImage || '');
-  const [productTitle, setProductTitle] = useState(editingReel?.productTitle || '');
+  const [coverImageUrl, setCoverImageUrl] = useState(editingReel?.posterUrl || '');
+  const [productImageUrl, setProductImageUrl] = useState(editingReel?.productImage || '');
+  const productTitle = editingReel?.productTitle || '';
   const [productUrl, setProductUrl] = useState(editingReel?.productUrl || '');
   const [promoCode, setPromoCode] = useState(editingReel?.promoCode || '');
   const [country, setCountry] = useState(editingReel?.country || 'GLOBAL');
-  const [category, setCategory] = useState(editingReel?.category || 'Tech');
-  const [priceUsd, setPriceUsd] = useState(
-    editingReel?.priceUsd ? String(editingReel.priceUsd) : ''
+  const [city, setCity] = useState(editingReel?.city || 'ALL');
+  const [neighborhood, setNeighborhood] = useState(editingReel?.neighborhood || 'ALL');
+  const [priceText, setPriceText] = useState(
+    editingReel?.priceLabel
+      ? editingReel.priceLabel
+      : editingReel?.priceUsd
+      ? String(editingReel.priceUsd)
+      : ''
   );
-  const [originalPriceUsd, setOriginalPriceUsd] = useState(
-    editingReel?.originalPriceUsd ? String(editingReel.originalPriceUsd) : ''
-  );
-  const [stock, setStock] = useState(editingReel?.stock ? String(editingReel.stock) : '25');
-  const [variantsText, setVariantsText] = useState(editingReel?.variants?.join(', ') || '');
 
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const [videoStats, setVideoStats] = useState<UploadProgressInfo | null>(null);
   const [videoFileSizeMb, setVideoFileSizeMb] = useState<number | null>(null);
-  const [imageProgress, setImageProgress] = useState<number | null>(null);
+  const [coverImageProgress, setCoverImageProgress] = useState<number | null>(null);
+  const [productImageProgress, setProductImageProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const [highlightExternalUrl, setHighlightExternalUrl] = useState(false);
+  const [showAdditionalOptions, setShowAdditionalOptions] = useState(false);
+  const [remainingUploads, setRemainingUploads] = useState(() =>
+    getRemainingDailyVideoUploads(user?.uid)
+  );
   const uploadAbortRef = React.useRef<AbortController | null>(null);
+  const uploadSeqRef = React.useRef(0);
+  const externalUrlInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  React.useEffect(() => {
+    setRemainingUploads(getRemainingDailyVideoUploads(user?.uid));
+  }, [user?.uid]);
+
+  const focusExternalUrlInput = () => {
+    setHighlightExternalUrl(true);
+    window.setTimeout(() => {
+      externalUrlInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      externalUrlInputRef.current?.focus();
+    }, 80);
+  };
 
   const verification = useMemo(() => verifyOfferLink(productUrl), [productUrl]);
+  const parsedVideoPreview = useMemo(() => parseVideoUrl(videoUrl), [videoUrl]);
+  const availableCities = useMemo(() => getCitiesByCountry(country), [country]);
+  const availableNeighborhoods = useMemo(
+    () => getNeighborhoodsByCity(country, city),
+    [country, city]
+  );
 
   if (!user) {
     return (
-      <div className="min-h-[100dvh] flex items-center justify-center p-6 lg:ps-[220px] pb-24">
-        <div className="max-w-md w-full bg-[#14141B] border border-white/10 rounded-2xl p-6 space-y-5">
+      <div className="min-h-[100dvh] bg-[#09090b] flex items-center justify-center p-6 lg:ps-[220px] pb-24">
+        <div className="max-w-md w-full bg-zinc-900/70 backdrop-blur-sm border border-white/10 rounded-2xl p-6 space-y-5">
           <div className="text-center space-y-2">
-            <Film className="w-9 h-9 text-[#FF3B5C] mx-auto" />
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
+              <Film className="w-6 h-6" />
+            </div>
             <h2 className="text-lg font-semibold text-white">{t.publishTitle}</h2>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
               {lang === 'ar'
@@ -86,7 +129,13 @@ export function PublishModal({
                 : 'Sign in or create an account with your username to publish or manage your ads.'}
             </p>
           </div>
-          <PasswordAuthForm lang={lang} onSuccess={(msg) => onToast(msg)} />
+          <PasswordAuthForm
+            lang={lang}
+            onSuccess={(msg, loggedUser) => {
+              onToast(msg);
+              onAuthSuccess?.(loggedUser);
+            }}
+          />
         </div>
       </div>
     );
@@ -95,15 +144,40 @@ export function PublishModal({
   const handleCancelVideoUpload = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    uploadSeqRef.current += 1;
     uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    setVideoProgress(null);
+    setVideoStats(null);
   };
 
   const handleVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.target;
     const file = input.files?.[0];
     if (!file) return;
+
+    // Abort any previous in-flight upload so stale timeouts cannot overwrite this upload
+    uploadAbortRef.current?.abort();
+    const mySeq = ++uploadSeqRef.current;
+
     setErrorText('');
     setUploadError('');
+    setHighlightExternalUrl(false);
+
+    // Quick guard when daily upload quota is already exhausted
+    if (getRemainingDailyVideoUploads(user.uid) <= 0) {
+      const msg =
+        lang === 'ar'
+          ? `بلغت الحد اليومي للرفع المباشر إلى Cloudinary (${DAILY_VIDEO_UPLOAD_LIMIT} فيديوهات يومياً) لحماية الرصيد الشهري. تم توجيهك لإدخال رابط فيديو خارجي.`
+          : `Daily direct upload limit (${DAILY_VIDEO_UPLOAD_LIMIT}/day) reached to protect monthly credits. Paste an external video URL below.`;
+      setUploadError(msg);
+      setErrorText(msg);
+      onToast(msg, 'info');
+      focusExternalUrlInput();
+      input.value = '';
+      return;
+    }
+
     setVideoFileSizeMb(file.size / (1024 * 1024));
     setVideoStats({
       percent: 1,
@@ -111,6 +185,7 @@ export function PublishModal({
       totalBytes: file.size,
       speedBytesPerSec: 0,
       etaSeconds: null,
+      phase: 'uploading',
     });
     setVideoProgress(1);
 
@@ -118,13 +193,27 @@ export function PublishModal({
     uploadAbortRef.current = controller;
 
     try {
-      const res = await uploadToCloudinary(file, 'video', setVideoProgress, {
-        onDetailedProgress: setVideoStats,
-        signal: controller.signal,
-      });
+      const res = await uploadToCloudinary(
+        file,
+        'video',
+        (pct) => {
+          if (uploadSeqRef.current === mySeq) setVideoProgress(pct);
+        },
+        {
+          onDetailedProgress: (info) => {
+            if (uploadSeqRef.current === mySeq) setVideoStats(info);
+          },
+          signal: controller.signal,
+          lang,
+          userId: user.uid,
+        }
+      );
+      if (uploadSeqRef.current !== mySeq) return;
       setVideoUrl(res.secureUrl);
+      setRemainingUploads(getRemainingDailyVideoUploads(user.uid));
       onToast(lang === 'ar' ? 'تم رفع الفيديو إلى Cloudinary بنجاح' : 'Video uploaded to Cloudinary');
     } catch (err) {
+      if (uploadSeqRef.current !== mySeq) return;
       if (err instanceof DOMException && err.name === 'AbortError') {
         onToast(lang === 'ar' ? 'تم إلغاء رفع الفيديو' : 'Video upload cancelled', 'info');
       } else {
@@ -132,34 +221,66 @@ export function PublishModal({
         setUploadError(msg);
         setErrorText(msg);
         onToast(msg, 'error');
+        if (
+          err instanceof CloudinaryUploadError &&
+          (err.reason === 'DURATION_EXCEEDED' ||
+            err.reason === 'QUOTA_EXCEEDED' ||
+            err.reason === 'SIZE_EXCEEDED')
+        ) {
+          focusExternalUrlInput();
+        }
       }
     } finally {
-      uploadAbortRef.current = null;
-      setVideoProgress(null);
-      setVideoStats(null);
+      if (uploadSeqRef.current === mySeq) {
+        uploadAbortRef.current = null;
+        setVideoProgress(null);
+        setVideoStats(null);
+        setRemainingUploads(getRemainingDailyVideoUploads(user.uid));
+      }
       input.value = '';
     }
   };
 
-  const handleImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCoverImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.target;
     const file = input.files?.[0];
     if (!file) return;
     setErrorText('');
     setUploadError('');
-    setImageProgress(1);
+    setCoverImageProgress(1);
     try {
-      const res = await uploadToCloudinary(file, 'image', setImageProgress);
-      setProductImage(res.secureUrl);
-      if (!posterUrl) setPosterUrl(res.secureUrl);
-      onToast(lang === 'ar' ? 'تم رفع صورة المنتج بنجاح' : 'Product image uploaded');
+      const res = await uploadToCloudinary(file, 'image', setCoverImageProgress);
+      setCoverImageUrl(res.secureUrl);
+      onToast(lang === 'ar' ? 'تم رفع صورة الغلاف بنجاح' : 'Cover image uploaded');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Image upload failed';
+      const msg = err instanceof Error ? err.message : 'Cover image upload failed';
       setUploadError(msg);
       setErrorText(msg);
       onToast(msg, 'error');
     } finally {
-      setImageProgress(null);
+      setCoverImageProgress(null);
+      input.value = '';
+    }
+  };
+
+  const handleProductImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    setErrorText('');
+    setUploadError('');
+    setProductImageProgress(1);
+    try {
+      const res = await uploadToCloudinary(file, 'image', setProductImageProgress);
+      setProductImageUrl(res.secureUrl);
+      onToast(lang === 'ar' ? 'تم رفع صورة العرض / المنتج بنجاح' : 'Product image uploaded');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Product image upload failed';
+      setUploadError(msg);
+      setErrorText(msg);
+      onToast(msg, 'error');
+    } finally {
+      setProductImageProgress(null);
       input.value = '';
     }
   };
@@ -169,12 +290,12 @@ export function PublishModal({
     setErrorText('');
 
     const rawVideo = videoUrl.trim();
-    const safeVideoUrl = sanitizeExternalUrl(rawVideo);
-    if (!rawVideo || !safeVideoUrl) {
+    const parsedVideo = parseVideoUrl(rawVideo);
+    if (!rawVideo || !parsedVideo.isValid) {
       setErrorText(
         lang === 'ar'
-          ? 'يرجى رفع فيديو أو لصق رابط فيديو صحيح (https://...).'
-          : 'Please upload a video or paste a valid video URL (https://...).'
+          ? 'يرجى رفع فيديو أو لصق رابط فيديو صحيح (YouTube / Shorts / MP4 / WebM).'
+          : 'Please upload a video or paste a valid URL (YouTube / Shorts / MP4 / WebM).'
       );
       return;
     }
@@ -198,37 +319,38 @@ export function PublishModal({
     const cleanProductTitle = productTitle.trim().slice(0, 80);
     const hasOffer = Boolean(safeOfferUrl || cleanProductTitle);
 
-    const fallbackImg =
-      productImage.trim() || posterUrl.trim() || '/src/assets/images/reel_tech_headphones_1797651175739.jpg';
+    const resolvedCoverUrl =
+      coverImageUrl.trim() ||
+      parsedVideo.thumbnailUrl ||
+      productImageUrl.trim() ||
+      '/src/assets/images/reel_tech_headphones_1797651175739.jpg';
+    const resolvedProductImageUrl = productImageUrl.trim() || resolvedCoverUrl;
 
-    const parsedPrice = Number(priceUsd);
-    const parsedOriginal = Number(originalPriceUsd);
-    const parsedStock = Number(stock);
-    const parsedVariants = variantsText
-      .split(',')
-      .map((v) => v.trim())
-      .filter(Boolean)
-      .slice(0, 8);
+    const cleanPriceText = priceText.trim().slice(0, 48);
+    const numericPurePrice = isPureNumericPrice(cleanPriceText) ? Number(cleanPriceText) : 0;
 
     const shopFields = {
-      ...(Number.isFinite(parsedPrice) && parsedPrice > 0 ? { priceUsd: Number(parsedPrice.toFixed(2)) } : {}),
-      ...(Number.isFinite(parsedOriginal) && parsedOriginal > 0
-        ? { originalPriceUsd: Number(parsedOriginal.toFixed(2)) }
+      ...(cleanPriceText || editingReel ? { priceLabel: cleanPriceText } : {}),
+      ...(numericPurePrice > 0
+        ? { priceUsd: Number(numericPurePrice.toFixed(2)) }
+        : editingReel?.priceUsd
+        ? { priceUsd: 0 }
         : {}),
-      ...(Number.isFinite(parsedStock) && parsedStock > 0
-        ? { stock: Math.floor(parsedStock) }
-        : {}),
-      ...(parsedVariants.length > 0 ? { variants: parsedVariants } : {}),
     };
 
     setSubmitting(true);
     try {
       if (editingReel) {
-        const canEdit =
+        const isTargetOwnerReel =
+          editingReel.authorId === 'admin_admin1' ||
+          editingReel.authorUsername.toLowerCase() === 'admin1';
+        const isSelfPost =
           editingReel.authorId === user.uid ||
-          editingReel.authorUsername.toLowerCase() === user.username.toLowerCase() ||
-          user.role === 'admin' ||
-          user.role === 'moderator';
+          editingReel.authorUsername.toLowerCase() === user.username.toLowerCase();
+        const canEdit =
+          isSelfPost ||
+          isOwnerUser(user) ||
+          (!isTargetOwnerReel && (hasAdminAccess(user) || user.role === 'moderator'));
         if (!canEdit) {
           setErrorText(
             lang === 'ar'
@@ -237,19 +359,29 @@ export function PublishModal({
           );
           return;
         }
+        const keepPaused =
+          editingReel.status === 'paused' ||
+          editingReel.isPaused === true;
         const updates = {
           caption: cleanCaption,
-          videoUrl: safeVideoUrl,
-          posterUrl: fallbackImg,
-          productImage: fallbackImg,
+          videoUrl: parsedVideo.videoUrl,
+          mediaType: parsedVideo.mediaType,
+          embedUrl: parsedVideo.embedUrl,
+          posterUrl: resolvedCoverUrl,
+          productImage: resolvedProductImageUrl,
           productTitle: cleanProductTitle,
           productUrl: safeOfferUrl,
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
           country,
-          category,
+          city: country !== 'GLOBAL' && city !== 'ALL' ? city : '',
+          neighborhood:
+            country !== 'GLOBAL' && city !== 'ALL' && neighborhood !== 'ALL' ? neighborhood : '',
+          category: editingReel?.category || '',
           linkType: hasOffer ? verification.category : 'unverified',
           isVerifiedLink: hasOffer ? verification.isVerified : false,
-          isBannerActive: hasOffer,
+          status: (keepPaused ? 'paused' : 'active') as 'active' | 'paused',
+          isPaused: keepPaused,
+          isBannerActive: !keepPaused,
           ...shopFields,
         };
         if (editingReel.isLocal || editingReel.isShowcase) {
@@ -270,14 +402,19 @@ export function PublishModal({
           authorName: user.displayName,
           authorUsername: user.username,
           authorAvatar: user.photoURL,
-          authorVerified: user.role === 'admin' || user.role === 'moderator',
-          videoUrl: safeVideoUrl,
-          posterUrl: fallbackImg,
+          authorVerified: Boolean(user.isVerified) || hasAdminAccess(user) || user.role === 'moderator',
+          videoUrl: parsedVideo.videoUrl,
+          mediaType: parsedVideo.mediaType,
+          embedUrl: parsedVideo.embedUrl,
+          posterUrl: resolvedCoverUrl,
           caption: cleanCaption,
           country,
-          category,
+          city: country !== 'GLOBAL' && city !== 'ALL' ? city : '',
+          neighborhood:
+            country !== 'GLOBAL' && city !== 'ALL' && neighborhood !== 'ALL' ? neighborhood : '',
+          category: '',
           productTitle: cleanProductTitle,
-          productImage: fallbackImg,
+          productImage: resolvedProductImageUrl,
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
           productUrl: safeOfferUrl,
           linkType: hasOffer ? verification.category : 'unverified',
@@ -288,10 +425,15 @@ export function PublishModal({
           commentsCount: 0,
           savesCount: 0,
           viewsCount: 1,
-          freeClicksRemaining: FREE_CLICKS_PER_POST,
+          clicks: 0,
+          clickLimit: 10,
+          bannerActive: true,
+          freeClicksRemaining: 0,
           paidClicksRemaining: 0,
           clicksUsed: 0,
-          isBannerActive: hasOffer,
+          status: 'active',
+          isPaused: false,
+          isBannerActive: true,
           isHidden: false,
           createdAt: Date.now(),
         };
@@ -305,8 +447,8 @@ export function PublishModal({
         }
         onToast(
           lang === 'ar'
-            ? `تم نشر إعلانك باسم @${user.username} مع 25 نقرة مجانية!`
-            : `Ad published as @${user.username} with 25 free clicks!`
+            ? `تم نشر إعلانك باسم @${user.username} بنجاح!`
+            : `Ad published as @${user.username}!`
         );
       }
     } finally {
@@ -315,167 +457,269 @@ export function PublishModal({
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#0B0B0F] lg:ps-[220px] pb-24">
-      <div className="max-w-2xl mx-auto px-4 pt-6 space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-white">
+    <div className="min-h-[100dvh] bg-[#09090b] lg:ps-[220px] pb-20">
+      <div className="max-w-2xl mx-auto px-3 sm:px-4 pt-2.5 sm:pt-5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-base sm:text-xl font-bold text-white leading-tight truncate">
               {editingReel ? t.editReelTitle : t.publishTitle}
             </h1>
-            <p className="text-xs sm:text-sm text-[#10B981] mt-1 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{t.publishNotice}</span>
-            </p>
           </div>
           <button
             type="button"
             onClick={onCancel}
             aria-label={t.close}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300"
+            className="h-8 w-8 shrink-0 flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-300 transition-colors"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5 bg-[#14141B] border border-white/10 rounded-2xl p-5">
-          {/* Media Upload Grid (Cloudinary) */}
-          <div className="grid sm:grid-cols-2 gap-4">
-            <label className="cursor-pointer flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/20 hover:border-[#FF3B5C] bg-[#0B0B0F] p-5 text-center transition-colors">
-              <UploadCloud className="w-7 h-7 text-[#FF3B5C]" />
-              <span className="text-xs font-medium text-white">{t.uploadVideo}</span>
-              <span className="text-[11px] text-zinc-500">MP4 / WebM · max 100 MB</span>
-              <input
-                type="file"
-                accept="video/*"
-                onChange={handleVideoFile}
-                className="sr-only"
-              />
+        <form onSubmit={handleSubmit} className="space-y-2 bg-zinc-900/70 backdrop-blur-sm border border-white/10 rounded-2xl p-2.5 sm:p-4">
+          {/* Media Upload Grid (Cloudinary) — Video & Cover Image side by side */}
+          <div className="grid grid-cols-2 gap-2">
+            <label
+              className={`cursor-pointer min-w-0 flex flex-col items-center justify-center gap-1 rounded-2xl border bg-white/[0.03] hover:bg-white/[0.05] p-2 text-center transition ${
+                remainingUploads <= 0
+                  ? 'border-amber-500/35 opacity-85 hover:border-amber-400/50'
+                  : 'border-white/15 hover:border-rose-500/50'
+              }`}
+            >
+              <UploadCloud className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="text-[10px] sm:text-xs font-semibold text-white leading-tight">
+                {t.uploadVideo}
+              </span>
+              <span className="text-[10px] text-zinc-400 leading-none tabular-nums" dir="ltr">
+                MP4/WebM · 60s · 25MB
+              </span>
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium leading-none tabular-nums border ${
+                  remainingUploads <= 0
+                    ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                }`}
+              >
+                {remainingUploads <= 0
+                  ? lang === 'ar'
+                    ? `انتهت الحصة (${DAILY_VIDEO_UPLOAD_LIMIT}/${DAILY_VIDEO_UPLOAD_LIMIT})`
+                    : `Limit hit (${DAILY_VIDEO_UPLOAD_LIMIT}/${DAILY_VIDEO_UPLOAD_LIMIT})`
+                  : lang === 'ar'
+                  ? `متبقي اليوم: ${remainingUploads}/${DAILY_VIDEO_UPLOAD_LIMIT}`
+                  : `Today left: ${remainingUploads}/${DAILY_VIDEO_UPLOAD_LIMIT}`}
+              </span>
+              {remainingUploads <= 0 ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    focusExternalUrlInput();
+                  }}
+                  className="mt-0.5 min-h-[30px] px-2.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 text-[10px] font-semibold"
+                >
+                  {lang === 'ar' ? 'رابط خارجي' : 'External URL'}
+                </button>
+              ) : (
+                <input
+                  type="file"
+                  accept="video/mp4,video/webm"
+                  onChange={handleVideoFile}
+                  className="sr-only"
+                />
+              )}
               {videoProgress !== null && (
-                <div className="w-full space-y-2 mt-1">
+                <div className="w-full space-y-1.5 mt-1">
                   <div dir="ltr" className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full bg-[#FF3B5C] transition-all duration-150"
+                      className="h-full bg-rose-500 transition-all duration-150"
                       style={{ width: `${videoProgress}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-300">
-                    <span className="font-mono tabular-nums" dir="ltr">
+                  <div className="flex items-center justify-between gap-1 text-[10px] text-zinc-300">
+                    <span className="font-mono tabular-nums truncate" dir="ltr">
                       {videoProgress}%
                       {videoStats && (
                         <>
                           {' · '}
                           {(videoStats.loadedBytes / (1024 * 1024)).toFixed(1)}/
-                          {(videoStats.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                          {(videoStats.totalBytes / (1024 * 1024)).toFixed(1)}MB
                         </>
                       )}
                     </span>
                     <button
                       type="button"
                       onClick={handleCancelVideoUpload}
-                      className="text-[#FF3B5C] hover:underline font-medium shrink-0"
+                      className="text-rose-400 hover:underline font-medium shrink-0"
                     >
                       {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                     </button>
                   </div>
-                  {videoStats && videoStats.speedBytesPerSec > 0 && (
-                    <div className="space-y-1">
-                      <p className="text-[11px] text-zinc-400 font-mono tabular-nums" dir="ltr">
-                        {(videoStats.speedBytesPerSec / (1024 * 1024)).toFixed(2)} MB/s
-                        {videoStats.etaSeconds !== null && (
-                          <>
-                            {' · '}
-                            {videoStats.etaSeconds >= 60
-                              ? lang === 'ar'
-                                ? `~${Math.floor(videoStats.etaSeconds / 60)}د ${
-                                    videoStats.etaSeconds % 60
-                                  }ث`
-                                : `~${Math.floor(videoStats.etaSeconds / 60)}m ${
-                                    videoStats.etaSeconds % 60
-                                  }s left`
-                              : lang === 'ar'
-                              ? `~${videoStats.etaSeconds}ث`
-                              : `~${videoStats.etaSeconds}s left`}
-                          </>
-                        )}
-                      </p>
-                      {videoStats.speedBytesPerSec < 100 * 1024 && (
-                        <p className="text-[11px] text-amber-300 leading-relaxed">
-                          {lang === 'ar'
-                            ? 'سرعة الرفع من شبكتك بطيئة حالياً؛ جرّب 4G/5G أو فيديو مضغوط (720p).'
-                            : 'Your network upload speed is slow; try 4G/5G or a smaller 720p video.'}
+                  {videoStats?.phase === 'processing' ? (
+                    <p className="text-[10px] text-emerald-400 font-medium leading-tight">
+                      {lang === 'ar' ? 'جارٍ الحفظ...' : 'Processing...'}
+                    </p>
+                  ) : (
+                    videoStats &&
+                    videoStats.speedBytesPerSec > 0 && (
+                      <div className="space-y-0.5">
+                        <p className="text-[10px] text-zinc-400 font-mono tabular-nums" dir="ltr">
+                          {(videoStats.speedBytesPerSec / (1024 * 1024)).toFixed(2)} MB/s
+                          {videoStats.etaSeconds !== null && (
+                            <>
+                              {' · '}
+                              {videoStats.etaSeconds >= 60
+                                ? lang === 'ar'
+                                  ? `~${Math.floor(videoStats.etaSeconds / 60)}د ${
+                                      videoStats.etaSeconds % 60
+                                    }ث`
+                                  : `~${Math.floor(videoStats.etaSeconds / 60)}m ${
+                                      videoStats.etaSeconds % 60
+                                    }s`
+                                : lang === 'ar'
+                                ? `~${videoStats.etaSeconds}ث`
+                                : `~${videoStats.etaSeconds}s`}
+                            </>
+                          )}
                         </p>
-                      )}
-                    </div>
+                        {videoStats.speedBytesPerSec < 100 * 1024 && (
+                          <p className="text-[10px] text-amber-300 leading-tight">
+                            {lang === 'ar' ? 'الشبكة بطيئة حالياً' : 'Slow upload speed'}
+                          </p>
+                        )}
+                      </div>
+                    )
                   )}
                 </div>
               )}
               {videoUrl && videoProgress === null && (
-                <span className="text-[11px] text-[#10B981]">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-300 tabular-nums">
                   {lang === 'ar' ? 'جاهز ✓' : 'Uploaded ✓'}
-                  {videoFileSizeMb ? ` (${videoFileSizeMb.toFixed(1)} MB)` : ''}
+                  {videoFileSizeMb ? ` (${videoFileSizeMb.toFixed(1)}MB)` : ''}
                 </span>
               )}
             </label>
 
-            <label className="cursor-pointer flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-white/20 hover:border-[#10B981] bg-[#0B0B0F] p-5 text-center transition-colors">
-              <ImageIcon className="w-7 h-7 text-[#10B981]" />
-              <span className="text-xs font-medium text-white">{t.uploadProductImage}</span>
-              <span className="text-[11px] text-zinc-500">JPG / PNG / WebP · max 10 MB</span>
+            <label className="relative cursor-pointer min-w-0 flex flex-col items-center justify-center gap-1 rounded-2xl border border-white/15 hover:border-emerald-400/50 bg-white/[0.03] hover:bg-white/[0.05] p-2 text-center transition">
+              {coverImageUrl && coverImageProgress === null && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setCoverImageUrl('');
+                  }}
+                  aria-label={lang === 'ar' ? 'إزالة صورة الغلاف' : 'Remove cover image'}
+                  className="absolute top-1.5 end-1.5 h-5 w-5 flex items-center justify-center rounded-md bg-black/60 hover:bg-rose-500/80 text-zinc-200 hover:text-white transition-colors"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+              <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-[10px] sm:text-xs font-semibold text-white leading-tight">
+                {lang === 'ar' ? 'رفع صورة الغلاف' : 'Upload Cover Image'}
+              </span>
+              <span className="text-[10px] text-zinc-400 leading-none tabular-nums" dir="ltr">
+                JPG/PNG/WebP · 10MB
+              </span>
               <input
                 type="file"
                 accept="image/*"
-                onChange={handleImageFile}
+                onChange={handleCoverImageFile}
                 className="sr-only"
               />
-              {imageProgress !== null && (
-                <div className="w-full space-y-1 mt-1">
-                  <div dir="ltr" className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+              {coverImageProgress !== null && (
+                <div className="w-full space-y-0.5 mt-0.5">
+                  <div dir="ltr" className="w-full h-1 rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full bg-[#10B981] transition-all"
-                      style={{ width: `${imageProgress}%` }}
+                      className="h-full bg-emerald-500 transition-all"
+                      style={{ width: `${coverImageProgress}%` }}
                     />
                   </div>
-                  <p className="text-[11px] font-mono text-zinc-300 tabular-nums">
-                    {imageProgress}%
+                  <p className="text-[10px] font-mono text-zinc-300 tabular-nums">
+                    {coverImageProgress}%
                   </p>
                 </div>
               )}
-              {productImage && imageProgress === null && (
+              {coverImageUrl && coverImageProgress === null && (
                 <img
-                  src={productImage}
-                  alt="Preview"
-                  className="w-12 h-12 rounded-lg object-cover border border-white/10 mt-1"
+                  src={coverImageUrl}
+                  alt={lang === 'ar' ? 'معاينة الغلاف' : 'Cover preview'}
+                  className="w-8 h-8 rounded-lg object-cover border border-white/10"
                 />
               )}
             </label>
           </div>
 
           {uploadError && (
-            <div className="rounded-xl bg-[#FF3B5C]/10 border border-[#FF3B5C]/30 px-3.5 py-2.5 text-xs text-[#FF3B5C] leading-relaxed">
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-2.5 py-1.5 text-[11px] text-rose-300 leading-snug">
               {uploadError}
             </div>
           )}
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-400">
-              {t.videoUrlLabel} ({t.orPasteUrl})
+          {/* External Video URL */}
+          <div className="space-y-1">
+            <label
+              className={`text-[10px] font-medium flex items-center justify-between gap-2 leading-tight ${
+                highlightExternalUrl ? 'text-amber-300' : 'text-zinc-400'
+              }`}
+            >
+              <span className="truncate">
+                {lang === 'ar'
+                  ? 'رابط فيديو (YouTube / Shorts / MP4 / WebM)'
+                  : 'Video URL (YouTube / Shorts / MP4 / WebM)'}
+              </span>
+              {highlightExternalUrl && (
+                <span className="text-[10px] text-amber-300 font-semibold shrink-0">
+                  {lang === 'ar' ? 'استخدم هذا الخيار' : 'Use this option'}
+                </span>
+              )}
             </label>
             <input
-              type="url"
+              ref={externalUrlInputRef}
+              type="text"
+              inputMode="url"
               dir="ltr"
               value={videoUrl}
-              onChange={(e) => setVideoUrl(e.target.value)}
-              placeholder="https://res.cloudinary.com/cp5ha2oq/video/upload/..."
-              className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
+              onChange={(e) => {
+                setVideoUrl(e.target.value);
+                if (highlightExternalUrl) setHighlightExternalUrl(false);
+              }}
+              placeholder={
+                lang === 'ar'
+                  ? 'https://youtube.com/shorts/... أو youtu.be/... أو MP4'
+                  : 'https://youtube.com/shorts/... or youtu.be/... or MP4'
+              }
+              className={`w-full h-9 bg-white/[0.04] border rounded-xl px-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none transition-colors ${
+                highlightExternalUrl
+                  ? 'border-amber-400 ring-2 ring-amber-400/20'
+                  : 'border-white/10 focus:border-white/25'
+              }`}
             />
+            {videoUrl.trim() && parsedVideoPreview.isValid && (
+              <p className="text-[10px] text-emerald-300 font-medium inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 leading-tight">
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                <span>
+                  {parsedVideoPreview.mediaType === 'shorts'
+                    ? lang === 'ar'
+                      ? 'تم التعرف على YouTube Shorts'
+                      : 'YouTube Shorts detected'
+                    : parsedVideoPreview.mediaType === 'youtube'
+                    ? lang === 'ar'
+                      ? 'تم التعرف على فيديو YouTube'
+                      : 'YouTube video detected'
+                    : lang === 'ar'
+                    ? 'رابط فيديو مباشر (MP4 / WebM)'
+                    : 'Direct video link (MP4 / WebM)'}
+                </span>
+              </p>
+            )}
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-400">
+          {/* Caption (compact 2 rows) */}
+          <div className="space-y-1">
+            <label className="text-[10px] font-medium text-zinc-400 leading-tight block">
               {t.captionLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
             </label>
             <textarea
-              rows={3}
+              rows={2}
               maxLength={400}
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
@@ -484,180 +728,301 @@ export function PublishModal({
                   ? 'اشرح العرض باختصار واذكر ميزة كود الخصم...'
                   : 'Briefly describe the offer and highlight the promo code...'
               }
-              className="w-full bg-[#0B0B0F] border border-white/10 rounded-xl p-3 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C] resize-none"
+              className="w-full h-12 bg-white/[0.04] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 resize-none leading-snug transition-colors"
             />
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-400">{t.countryLabel}</label>
-              <select
-                value={country}
-                onChange={(e) => setCountry(e.target.value)}
-                className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none focus:border-[#FF3B5C]"
-              >
-                {COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.flag} {lang === 'ar' ? c.nameAr : c.nameEn}
-                  </option>
-                ))}
-              </select>
+          {/* 3-Level Cascading Target Location — compact horizontal row */}
+          <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-white shrink-0 leading-none">
+                <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
+                <span>{lang === 'ar' ? 'الموقع المستهدف' : 'Target Location'}</span>
+              </span>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-300 font-medium truncate leading-none">
+                {formatReelLocation({ country, city, neighborhood }, lang)}
+              </span>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-400">{t.categoryLabel}</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none focus:border-[#FF3B5C]"
-              >
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-3 gap-1.5">
+              {/* Level 1: Country */}
+              <div className="space-y-0.5 min-w-0">
+                <label className="block text-[10px] font-medium text-zinc-400 truncate leading-none">
+                  {lang === 'ar' ? 'الدولة' : 'Country'}
+                </label>
+                <div className="relative min-w-0">
+                  <select
+                    value={country}
+                    aria-label={lang === 'ar' ? 'الدولة' : 'Country'}
+                    onChange={(e) => {
+                      setCountry(e.target.value);
+                      setCity('ALL');
+                      setNeighborhood('ALL');
+                    }}
+                    className="w-full h-9 appearance-none bg-white/[0.04] border border-white/10 rounded-xl ps-2 pe-5 text-[11px] text-zinc-100 truncate focus:outline-none focus:border-white/25 cursor-pointer transition-colors"
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code} className="bg-zinc-900 text-zinc-100">
+                        {lang === 'ar' ? c.nameAr : c.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-zinc-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-1.5" />
+                </div>
+              </div>
+
+              {/* Level 2: City */}
+              <div className="space-y-0.5 min-w-0">
+                <label className="block text-[10px] font-medium text-zinc-400 truncate leading-none">
+                  {lang === 'ar' ? 'المدينة' : 'City'}
+                </label>
+                <div className="relative min-w-0">
+                  <select
+                    value={country === 'GLOBAL' || availableCities.length === 0 ? 'ALL' : city}
+                    disabled={country === 'GLOBAL' || availableCities.length === 0}
+                    aria-label={lang === 'ar' ? 'المدينة' : 'City'}
+                    onChange={(e) => {
+                      setCity(e.target.value);
+                      setNeighborhood('ALL');
+                    }}
+                    className="w-full h-9 appearance-none bg-white/[0.04] border border-white/10 rounded-xl ps-2 pe-5 text-[11px] text-zinc-100 truncate focus:outline-none focus:border-white/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <option value="ALL" className="bg-zinc-900 text-zinc-100">
+                      {lang === 'ar' ? 'الكل' : 'All'}
+                    </option>
+                    {availableCities.map((c) => (
+                      <option key={c.id} value={c.id} className="bg-zinc-900 text-zinc-100">
+                        {lang === 'ar' ? c.nameAr : c.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-zinc-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-1.5" />
+                </div>
+              </div>
+
+              {/* Level 3: Neighborhood */}
+              <div className="space-y-0.5 min-w-0">
+                <label className="block text-[10px] font-medium text-zinc-400 truncate leading-none">
+                  {lang === 'ar' ? 'الحي' : 'Area'}
+                </label>
+                <div className="relative min-w-0">
+                  <select
+                    value={
+                      country === 'GLOBAL' || city === 'ALL' || availableNeighborhoods.length === 0
+                        ? 'ALL'
+                        : neighborhood
+                    }
+                    disabled={
+                      country === 'GLOBAL' || city === 'ALL' || availableNeighborhoods.length === 0
+                    }
+                    aria-label={lang === 'ar' ? 'الحي' : 'Neighborhood'}
+                    onChange={(e) => setNeighborhood(e.target.value)}
+                    className="w-full h-9 appearance-none bg-white/[0.04] border border-white/10 rounded-xl ps-2 pe-5 text-[11px] text-zinc-100 truncate focus:outline-none focus:border-white/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <option value="ALL" className="bg-zinc-900 text-zinc-100">
+                      {lang === 'ar' ? 'الكل' : 'All'}
+                    </option>
+                    {availableNeighborhoods.map((n) => (
+                      <option key={n.id} value={n.id} className="bg-zinc-900 text-zinc-100">
+                        {lang === 'ar' ? n.nameAr : n.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-zinc-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-1.5" />
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="pt-2 border-t border-white/10 space-y-4">
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-zinc-400">
-                  {t.productTitleLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
-                </label>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={productTitle}
-                  onChange={(e) => setProductTitle(e.target.value)}
-                  className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-[#FF3B5C]"
-                />
+          {/* Collapsible Additional Options (closed by default, directly below Target Location) */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdditionalOptions((prev) => !prev)}
+              aria-expanded={showAdditionalOptions}
+              className="w-full h-9 px-3 flex items-center justify-between gap-2 text-start hover:bg-white/[0.05] transition-colors"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-semibold text-white truncate">
+                  {lang === 'ar' ? 'خيارات إضافية' : 'Additional Options'}
+                </span>
+                <span className="text-[10px] font-medium text-zinc-400 bg-white/[0.06] border border-white/10 rounded-full px-2 py-0.5 shrink-0 leading-none">
+                  {lang === 'ar' ? 'اختياري' : 'Optional'}
+                </span>
               </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-zinc-400">{t.promoCodeInputLabel}</label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  maxLength={24}
-                  value={promoCode}
-                  onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                  placeholder="SOLVE20"
-                  className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-400">
-                {t.productUrlLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
-              </label>
-              <input
-                type="url"
-                dir="ltr"
-                value={productUrl}
-                onChange={(e) => setProductUrl(e.target.value)}
-                placeholder="https://amazon.com/... or https://cpagrip.com/..."
-                className="w-full min-h-[42px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform duration-200 ${
+                  showAdditionalOptions ? 'rotate-180 text-rose-400' : ''
+                }`}
               />
-              {productUrl.trim() && (
-                <div className="flex items-center gap-1.5 text-xs pt-1">
-                  {verification.isVerified ? (
-                    <>
-                      <ShieldCheck className="w-4 h-4 text-[#10B981]" />
-                      <span className="text-[#10B981] font-medium">
-                        {lang === 'ar' ? verification.labelAr : verification.labelEn}
-                      </span>
-                      <span className="text-zinc-500 font-mono" dir="ltr">
-                        ({verification.hostname})
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-4 h-4 text-amber-400" />
-                      <span className="text-amber-300">
-                        {lang === 'ar' ? verification.labelAr : verification.labelEn}
-                      </span>
-                    </>
+            </button>
+
+            {showAdditionalOptions && (
+              <div className="px-3 pb-3 pt-2.5 border-t border-white/10 space-y-2.5">
+                {/* 1. Offer URL (optional) */}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-400">
+                    {t.productUrlLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={productUrl}
+                    onChange={(e) => setProductUrl(e.target.value)}
+                    placeholder="https://amazon.com/... or https://cpagrip.com/..."
+                    className="w-full min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
+                  />
+                  {productUrl.trim() && (
+                    <div className="flex items-center gap-1.5 text-xs pt-0.5">
+                      {verification.isVerified ? (
+                        <>
+                          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span className="text-emerald-400 font-medium">
+                            {lang === 'ar' ? verification.labelAr : verification.labelEn}
+                          </span>
+                          <span className="text-zinc-500 font-mono truncate" dir="ltr">
+                            ({verification.hostname})
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span className="text-amber-300">
+                            {lang === 'ar' ? verification.labelAr : verification.labelEn}
+                          </span>
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
 
-            {/* Optional TikTok Shop Details */}
-            <div className="pt-3 border-t border-white/10 space-y-3">
-              <p className="text-xs font-semibold text-white">{t.navShop}</p>
-              <div className="grid sm:grid-cols-3 gap-3">
+                {/* 2. Offer / Product Image (optional) */}
                 <div className="space-y-1">
-                  <label className="text-xs text-zinc-400">{t.priceUsdLabel}</label>
+                  <label className="text-xs font-medium text-zinc-400">
+                    {lang === 'ar'
+                      ? 'صورة العرض / المنتج (اختياري)'
+                      : 'Offer / Product Image (optional)'}
+                  </label>
+                  <label className="cursor-pointer w-full flex items-center gap-3 rounded-xl border border-dashed border-white/15 hover:border-emerald-400/50 bg-white/[0.03] hover:bg-white/[0.05] px-3 py-2.5 transition">
+                    {productImageUrl && productImageProgress === null ? (
+                      <img
+                        src={productImageUrl}
+                        alt={lang === 'ar' ? 'معاينة صورة المنتج' : 'Product preview'}
+                        className="w-10 h-10 rounded-lg object-cover border border-white/10 shrink-0 bg-zinc-950"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
+                        <ImageIcon className="w-4 h-4 text-emerald-400" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 text-start">
+                      <p className="text-xs font-semibold text-white truncate">
+                        {productImageUrl
+                          ? lang === 'ar'
+                            ? 'تغيير صورة العرض / المنتج'
+                            : 'Change offer / product image'
+                          : t.uploadProductImage}
+                      </p>
+                      <p className="text-[10px] text-zinc-400 leading-tight tabular-nums" dir="ltr">
+                        JPG/PNG/WebP · 10MB
+                      </p>
+                      {productImageProgress !== null && (
+                        <div className="flex items-center gap-2 mt-1">
+                          <div dir="ltr" className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 transition-all"
+                              style={{ width: `${productImageProgress}%` }}
+                            />
+                          </div>
+                          <span className="text-[10px] font-mono text-zinc-300 tabular-nums shrink-0">
+                            {productImageProgress}%
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {productImageUrl && productImageProgress === null && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setProductImageUrl('');
+                        }}
+                        aria-label={lang === 'ar' ? 'إزالة الصورة' : 'Remove image'}
+                        className="h-7 w-7 flex items-center justify-center rounded-lg bg-white/[0.06] hover:bg-rose-500/20 text-zinc-300 hover:text-rose-300 transition-colors shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleProductImageFile}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {/* 3. Price (optional, free-text) */}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-400">
+                    {lang === 'ar' ? 'السعر (اختياري)' : 'Price (optional)'}
+                  </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    dir="ltr"
-                    value={priceUsd}
-                    onChange={(e) => setPriceUsd(e.target.value)}
-                    placeholder="29"
-                    className="w-full min-h-[40px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-sm font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
+                    type="text"
+                    value={priceText}
+                    onChange={(e) => setPriceText(e.target.value)}
+                    maxLength={48}
+                    placeholder={
+                      lang === 'ar'
+                        ? 'مثال: 29، 290 MAD، مجاني، أو حسب الاتفاق'
+                        : 'e.g. 29, 290 MAD, Free, or Negotiable'
+                    }
+                    className="w-full min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
                   />
                 </div>
+
+                {/* 4. Promo Code (optional) — last */}
                 <div className="space-y-1">
-                  <label className="text-xs text-zinc-400">{t.originalPriceLabel}</label>
+                  <label className="text-xs font-medium text-zinc-400">
+                    {t.promoCodeInputLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
+                  </label>
                   <input
-                    type="number"
-                    min="0"
-                    step="0.5"
+                    type="text"
                     dir="ltr"
-                    value={originalPriceUsd}
-                    onChange={(e) => setOriginalPriceUsd(e.target.value)}
-                    placeholder="49"
-                    className="w-full min-h-[40px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-sm font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-zinc-400">{t.stockLabel}</label>
-                  <input
-                    type="number"
-                    min="1"
-                    dir="ltr"
-                    value={stock}
-                    onChange={(e) => setStock(e.target.value)}
-                    className="w-full min-h-[40px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3 text-sm font-mono text-white focus:outline-none focus:border-[#FF3B5C]"
+                    maxLength={24}
+                    value={promoCode}
+                    onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                    placeholder="SOLVE20"
+                    className="w-full min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
                   />
                 </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs text-zinc-400">{t.variantsLabel}</label>
-                <input
-                  type="text"
-                  value={variantsText}
-                  onChange={(e) => setVariantsText(e.target.value)}
-                  placeholder={lang === 'ar' ? 'أسود, أبيض, M, L' : 'Black, White, M, L'}
-                  className="w-full min-h-[40px] bg-[#0B0B0F] border border-white/10 rounded-xl px-3.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#FF3B5C]"
-                />
-              </div>
-            </div>
+            )}
           </div>
 
           {errorText && (
-            <p className="text-xs text-[#FF3B5C] bg-[#FF3B5C]/10 border border-[#FF3B5C]/25 rounded-xl px-3.5 py-2.5">
+            <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-xl px-2.5 py-1.5 leading-snug">
               {errorText}
             </p>
           )}
 
-          <div className="flex gap-3 pt-2">
+          <div className="flex gap-2 pt-0.5">
             <button
               type="button"
               onClick={onCancel}
-              className="flex-1 min-h-[46px] rounded-xl bg-white/10 hover:bg-white/15 text-sm font-medium text-white transition-colors"
+              className="flex-1 h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs sm:text-sm font-medium text-zinc-100 transition-colors"
             >
               {t.cancel}
             </button>
             <button
               type="submit"
-              disabled={submitting || videoProgress !== null || imageProgress !== null}
-              className="flex-1 min-h-[46px] rounded-xl bg-[#FF3B5C] hover:bg-[#E62E4D] disabled:opacity-50 text-sm font-semibold text-white transition-colors"
+              disabled={
+                submitting ||
+                videoProgress !== null ||
+                coverImageProgress !== null ||
+                productImageProgress !== null
+              }
+              className="flex-1 h-10 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-xs sm:text-sm font-semibold text-white shadow-lg shadow-rose-500/20 transition-all"
             >
               {submitting
                 ? t.uploading
