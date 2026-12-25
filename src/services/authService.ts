@@ -23,6 +23,9 @@ import {
 const USERS_STORAGE_KEY = 'solvereels_auth_users_v1';
 const SESSION_STORAGE_KEY = 'solvereels_auth_session_v1';
 const AUTH_CREDENTIALS_COLLECTION = 'authCredentials';
+const ACCOUNT_RECOVERY_COLLECTION = 'accountRecoveryCodes';
+const RECOVERY_CODE_TTL_MS = 24 * 60 * 60 * 1000;
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 interface StoredAuthUser extends UserProfile {
   passwordHash: string;
@@ -197,8 +200,10 @@ async function syncCredentialToFirestore(
   username: string,
   passwordSalt: string,
   passwordHash: string
-): Promise<void> {
-  if (!uid || !passwordSalt || !passwordHash) return;
+): Promise<{ synced: boolean; error?: string }> {
+  if (!uid || !passwordSalt || !passwordHash) {
+    return { synced: false, error: 'Missing credential fields' };
+  }
   try {
     await setDoc(
       doc(db, AUTH_CREDENTIALS_COLLECTION, uid),
@@ -211,9 +216,343 @@ async function syncCredentialToFirestore(
       },
       { merge: true }
     );
-  } catch {
-    // Best-effort sync (rules may restrict extra collections)
+    return { synced: true };
+  } catch (err) {
+    return {
+      synced: false,
+      error: err instanceof Error ? err.message : 'Firestore write failed',
+    };
   }
+}
+
+export function normalizeRecoveryCode(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12);
+}
+
+function generateOneTimeRecoveryCode(): string {
+  const bytes = new Uint8Array(8);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 8; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let raw = '';
+  for (let i = 0; i < 8; i++) {
+    raw += RECOVERY_ALPHABET[bytes[i] % RECOVERY_ALPHABET.length];
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}
+
+export interface RecoveryCodeIssueResult {
+  ok: boolean;
+  code?: string;
+  username?: string;
+  expiresAt?: number;
+  error?: string;
+}
+
+export async function createAdminRecoveryCode(params: {
+  targetUid: string;
+  targetUsername: string;
+  targetDisplayName?: string;
+  targetPhotoURL?: string;
+  createdByUid: string;
+  createdByName: string;
+  lang: Language;
+}): Promise<RecoveryCodeIssueResult> {
+  const { lang } = params;
+  const normalized = normalizeUsername(params.targetUsername);
+  if (!normalized || normalized.length < 3) {
+    return {
+      ok: false,
+      error: lang === 'ar' ? 'اسم المستخدم غير صالح.' : 'Invalid target username.',
+    };
+  }
+  if (normalized === OWNER_USERNAME) {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? 'لا يمكن إصدار رمز استرداد لحساب المالك المحمي.'
+          : 'Cannot issue a recovery code for the protected Owner account.',
+    };
+  }
+
+  let codeSalt = '';
+  let codeHash = '';
+  const plainCode = generateOneTimeRecoveryCode();
+  try {
+    codeSalt = generateRandomHex(16);
+    codeHash = await hashPasswordSha256(normalizeRecoveryCode(plainCode), codeSalt);
+  } catch {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? 'تعذر إنشاء رمز الاسترداد الآمن.'
+          : 'Could not generate a secure recovery code.',
+    };
+  }
+
+  const now = Date.now();
+  const expiresAt = now + RECOVERY_CODE_TTL_MS;
+
+  try {
+    await setDoc(doc(db, ACCOUNT_RECOVERY_COLLECTION, normalized), {
+      targetUid: params.targetUid || '',
+      targetUsername: normalized,
+      targetDisplayName: (params.targetDisplayName || normalized).slice(0, 50),
+      targetPhotoURL: params.targetPhotoURL || '',
+      codeSalt,
+      codeHash,
+      createdByUid: params.createdByUid,
+      createdByName: params.createdByName,
+      createdAt: now,
+      expiresAt,
+      used: false,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? `تعذر حفظ رمز الاسترداد في قاعدة البيانات (${err instanceof Error ? err.message : 'خطأ صلاحيات'}).`
+          : `Failed to store recovery code in database (${err instanceof Error ? err.message : 'permission error'}).`,
+    };
+  }
+
+  return { ok: true, code: plainCode, username: normalized, expiresAt };
+}
+
+export async function recoverAccountWithCode(params: {
+  username: string;
+  recoveryCode: string;
+  newPassword: string;
+  lang: Language;
+}): Promise<AuthResult> {
+  const { lang } = params;
+  const username = normalizeUsername(params.username);
+  const codeClean = normalizeRecoveryCode(params.recoveryCode);
+  const newPassword = params.newPassword;
+
+  if (!username || username.length < 3) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_USERNAME',
+      error: lang === 'ar' ? 'يرجى إدخال اسم مستخدم صحيح.' : 'Please enter a valid username.',
+    };
+  }
+  if (username === OWNER_USERNAME) {
+    return {
+      ok: false,
+      errorCode: 'USERNAME_TAKEN',
+      error:
+        lang === 'ar'
+          ? 'حساب المالك محمي ولا يمكن استرداده برمز.'
+          : 'The Owner account is protected and cannot be recovered with a code.',
+    };
+  }
+  if (!codeClean || codeClean.length < 6) {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? 'يرجى إدخال رمز الاسترداد الصحيح.'
+          : 'Please enter a valid recovery code.',
+    };
+  }
+  if (!newPassword || newPassword.length < 6) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_PASSWORD',
+      error:
+        lang === 'ar'
+          ? 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.'
+          : 'New password must be at least 6 characters.',
+    };
+  }
+
+  interface StoredRecoveryCode {
+    targetUid?: string;
+    targetUsername?: string;
+    targetDisplayName?: string;
+    targetPhotoURL?: string;
+    codeSalt?: string;
+    codeHash?: string;
+    expiresAt?: number;
+    used?: boolean;
+  }
+
+  let rec: StoredRecoveryCode | null = null;
+
+  try {
+    const snap = await getDoc(doc(db, ACCOUNT_RECOVERY_COLLECTION, username));
+    if (snap.exists()) {
+      rec = snap.data() as StoredRecoveryCode;
+    }
+  } catch {
+    return {
+      ok: false,
+      errorCode: 'STORAGE_ERROR',
+      error:
+        lang === 'ar'
+          ? 'تعذر التحقق من رمز الاسترداد في قاعدة البيانات.'
+          : 'Could not verify recovery code from database.',
+    };
+  }
+
+  if (!rec || !rec.codeSalt || !rec.codeHash) {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? 'لا يوجد رمز استرداد نشط لهذا الحساب. اطلب رمزاً من الأدمن.'
+          : 'No active recovery code found for this account. Please request one from Admin.',
+    };
+  }
+  if (rec.used) {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? 'تم استخدام هذا الرمز مسبقاً. اطلب رمزاً جديداً من الأدمن.'
+          : 'This recovery code has already been used. Request a new code from Admin.',
+    };
+  }
+  if (typeof rec.expiresAt === 'number' && Date.now() > rec.expiresAt) {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? 'انتهت صلاحية رمز الاسترداد. اطلب رمزاً جديداً من الأدمن.'
+          : 'This recovery code has expired. Request a new code from Admin.',
+    };
+  }
+
+  let candidateCodeHash = '';
+  try {
+    candidateCodeHash = await hashPasswordSha256(codeClean, rec.codeSalt);
+  } catch {
+    return {
+      ok: false,
+      errorCode: 'STORAGE_ERROR',
+      error: lang === 'ar' ? 'تعذر التحقق من الرمز.' : 'Could not verify code.',
+    };
+  }
+  if (!timingSafeEqualHex(candidateCodeHash, rec.codeHash)) {
+    return {
+      ok: false,
+      error:
+        lang === 'ar'
+          ? 'رمز الاسترداد غير صحيح.'
+          : 'Incorrect recovery code.',
+    };
+  }
+
+  // Locate existing remote user/reel author so ALL existing posts & counters stay attached
+  const remote = await findRemoteUsernameRecord(username);
+  const resolvedUid =
+    remote.user?.uid ||
+    rec.targetUid ||
+    remote.reelAuthor?.authorId ||
+    `u_${generateRandomHex(8)}`;
+
+  if (remote.user?.isBanned && !isPrimaryOwnerIdentity(remote.user)) {
+    return {
+      ok: false,
+      errorCode: 'USER_BANNED',
+      error:
+        lang === 'ar'
+          ? 'تم حظر هذا الحساب من قبل الإدارة.'
+          : 'This account has been banned by an administrator.',
+    };
+  }
+
+  let passwordSalt = '';
+  let passwordHash = '';
+  try {
+    passwordSalt = generateRandomHex(16);
+    passwordHash = await hashPasswordSha256(newPassword, passwordSalt);
+  } catch {
+    return {
+      ok: false,
+      errorCode: 'STORAGE_ERROR',
+      error:
+        lang === 'ar'
+          ? 'المتصفح لا يدعم التشفير الآمن لكلمة المرور.'
+          : 'Your browser does not support Web Crypto password hashing.',
+    };
+  }
+
+  const now = Date.now();
+  const baseUser = remote.user;
+  const restored: StoredAuthUser = {
+    uid: resolvedUid,
+    email: baseUser?.email || '',
+    displayName:
+      baseUser?.displayName ||
+      rec.targetDisplayName ||
+      remote.reelAuthor?.authorName ||
+      username,
+    username,
+    photoURL:
+      baseUser?.photoURL ||
+      rec.targetPhotoURL ||
+      remote.reelAuthor?.authorAvatar ||
+      '',
+    bio: baseUser?.bio || '',
+    role: baseUser?.role === 'owner' ? 'user' : baseUser?.role || 'user',
+    isSuperAdmin: false,
+    isVerified: Boolean(baseUser?.isVerified),
+    isBanned: Boolean(baseUser?.isBanned),
+    followersCount: baseUser?.followersCount || 0,
+    followingIds: Array.isArray(baseUser?.followingIds) ? baseUser.followingIds : [],
+    savedReelIds: Array.isArray(baseUser?.savedReelIds) ? baseUser.savedReelIds : [],
+    extraClickCredits: baseUser?.extraClickCredits || 0,
+    totalWithdrawnUsd: baseUser?.totalWithdrawnUsd || 0,
+    deviceInfo: detectDevice(lang),
+    lastLoginAt: now,
+    createdAt: baseUser?.createdAt || now,
+    updatedAt: now,
+    passwordSalt,
+    passwordHash,
+  };
+
+  // Persist public profile (no password secrets) under the exact same UID
+  const safeUser = stripSecrets(restored);
+  await setDoc(doc(db, 'users', resolvedUid), safeUser, { merge: true }).catch(() => {});
+
+  // Persist salted password credential to shared Firestore authCredentials/{uid}
+  const credSync = await syncCredentialToFirestore(
+    resolvedUid,
+    username,
+    passwordSalt,
+    passwordHash
+  );
+  if (!credSync.synced) {
+    return {
+      ok: false,
+      errorCode: 'STORAGE_ERROR',
+      error:
+        lang === 'ar'
+          ? 'تعذر مزامنة بيانات الدخول في قاعدة البيانات المشتركة. يرجى مراجعة صلاحيات Firestore.'
+          : 'Could not sync login credentials to shared database. Please check Firestore rules.',
+    };
+  }
+
+  // Consume recovery code so it cannot be reused
+  await setDoc(
+    doc(db, ACCOUNT_RECOVERY_COLLECTION, username),
+    { used: true, usedAt: now },
+    { merge: true }
+  ).catch(() => {});
+
+  upsertLocalUser(restored);
+  writeSession({ uid: restored.uid, username: restored.username, signedInAt: now });
+  emitAuth(safeUser);
+  return { ok: true, user: safeUser };
 }
 
 async function findRemoteUsernameRecord(
@@ -517,8 +856,10 @@ export async function registerUser(params: {
   writeSession({ uid, username, signedInAt: now });
   const safeUser = stripSecrets(newUser);
   // Sync public profile to Firestore users/{uid} and salted credentials to authCredentials/{uid}
-  setDoc(doc(db, 'users', uid), safeUser, { merge: true }).catch(() => {});
-  syncCredentialToFirestore(uid, username, passwordSalt, passwordHash);
+  await Promise.allSettled([
+    setDoc(doc(db, 'users', uid), safeUser, { merge: true }),
+    syncCredentialToFirestore(uid, username, passwordSalt, passwordHash),
+  ]);
   emitAuth(safeUser);
   return { ok: true, user: safeUser };
 }
@@ -836,16 +1177,15 @@ export async function loginUser(params: {
   writeSession({ uid: updated.uid, username: updated.username, signedInAt: now });
 
   const safeUser = stripSecrets(updated);
-  setDoc(doc(db, 'users', safeUser.uid), { ...safeUser, lastLoginAt: now }, { merge: true }).catch(
-    () => {}
-  );
-  // Auto-sync legacy local credentials to Firestore on successful login from original device
-  syncCredentialToFirestore(
-    safeUser.uid,
-    safeUser.username,
-    updated.passwordSalt,
-    updated.passwordHash
-  );
+  await Promise.allSettled([
+    setDoc(doc(db, 'users', safeUser.uid), { ...safeUser, lastLoginAt: now }, { merge: true }),
+    syncCredentialToFirestore(
+      safeUser.uid,
+      safeUser.username,
+      updated.passwordSalt,
+      updated.passwordHash
+    ),
+  ]);
   emitAuth(safeUser);
   return { ok: true, user: safeUser };
 }
