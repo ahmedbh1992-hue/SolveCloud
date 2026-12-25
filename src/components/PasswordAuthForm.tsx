@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -7,6 +7,7 @@ import {
   AtSign,
   AlertCircle,
   CheckCircle2,
+  Loader2,
   Smartphone,
   Tablet,
   Monitor,
@@ -14,10 +15,11 @@ import {
 import type { Language, UserProfile } from '../types';
 import { detectDevice } from '../lib/device';
 import {
-  isUsernameAvailable,
+  checkUsernameAvailabilityRemote,
   loginUser,
   normalizeUsername,
   registerUser,
+  type UsernameAvailabilityResult,
 } from '../services/authService';
 
 interface PasswordAuthFormProps {
@@ -34,6 +36,10 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const [availability, setAvailability] = useState<{
+    state: 'idle' | 'checking' | 'available' | 'taken';
+    reason?: UsernameAvailabilityResult['reason'];
+  }>({ state: 'idle' });
 
   const DeviceIcon =
     device.deviceType === 'mobile'
@@ -57,7 +63,27 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
 
   const normalized = normalizeUsername(username);
   const showAvailability = mode === 'signup' && normalized.length >= 3;
-  const usernameFree = showAvailability ? isUsernameAvailable(normalized) : false;
+
+  useEffect(() => {
+    if (!showAvailability) {
+      setAvailability({ state: 'idle' });
+      return;
+    }
+    let cancelled = false;
+    setAvailability({ state: 'checking' });
+    const timer = window.setTimeout(async () => {
+      const res = await checkUsernameAvailabilityRemote(normalized);
+      if (cancelled) return;
+      setAvailability({
+        state: res.available ? 'available' : 'taken',
+        reason: res.reason,
+      });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showAvailability, normalized]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,15 +202,22 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
           <label className="text-xs font-medium text-zinc-300">
             {lang === 'ar' ? 'اسم المستخدم (Username)' : 'Username'}
           </label>
-          {showAvailability && (
+          {showAvailability && availability.state !== 'idle' && (
             <span
               className={`text-[11px] font-medium inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
-                usernameFree
+                availability.state === 'checking'
+                  ? 'bg-white/[0.06] border-white/15 text-zinc-300'
+                  : availability.state === 'available'
                   ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
                   : 'bg-rose-500/10 border-rose-500/25 text-rose-300'
               }`}
             >
-              {usernameFree ? (
+              {availability.state === 'checking' ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>{lang === 'ar' ? 'جارٍ التحقق...' : 'Checking...'}</span>
+                </>
+              ) : availability.state === 'available' ? (
                 <>
                   <CheckCircle2 className="w-3 h-3" />
                   <span>{lang === 'ar' ? 'متاح' : 'Available'}</span>
@@ -205,7 +238,7 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
             dir="ltr"
             required
             minLength={3}
-            maxLength={24}
+            maxLength={28}
             autoCapitalize="none"
             autoCorrect="off"
             autoComplete="username"
@@ -218,13 +251,20 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
             className="w-full min-h-[46px] bg-white/[0.04] border border-white/10 rounded-xl ps-10 pe-3.5 text-sm text-zinc-100 font-mono placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
           />
         </div>
-        {mode === 'signup' && (
+        {mode === 'signup' &&
+        (availability.reason === 'remote_user' || availability.reason === 'remote_reel') ? (
+          <p className="text-[11px] text-amber-300">
+            {lang === 'ar'
+              ? `اسم المستخدم (@${normalized}) مرتبط بملف عام موجود. سجّل الدخول أو اختر اسماً آخر.`
+              : `@${normalized} is linked to an existing public profile. Sign in or choose another username.`}
+          </p>
+        ) : mode === 'signup' ? (
           <p className="text-[11px] text-zinc-500">
             {lang === 'ar'
               ? 'حروف إنجليزية صغيرة، أرقام، أو شرطة سفلية (_) فقط.'
               : 'Lowercase letters, numbers, or underscore (_) only.'}
           </p>
-        )}
+        ) : null}
       </div>
 
       {/* Password */}
@@ -277,7 +317,10 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
 
       <button
         type="submit"
-        disabled={submitting}
+        disabled={
+          submitting ||
+          (mode === 'signup' && showAvailability && availability.state === 'checking')
+        }
         className="w-full min-h-[46px] rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all"
       >
         {submitting

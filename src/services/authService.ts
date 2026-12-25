@@ -1,4 +1,13 @@
-import { doc, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import type { Language, UserProfile } from '../types';
 import { db } from '../lib/firebase';
 import { detectDevice } from '../lib/device';
@@ -13,6 +22,7 @@ import {
 
 const USERS_STORAGE_KEY = 'solvereels_auth_users_v1';
 const SESSION_STORAGE_KEY = 'solvereels_auth_session_v1';
+const AUTH_CREDENTIALS_COLLECTION = 'authCredentials';
 
 interface StoredAuthUser extends UserProfile {
   passwordHash: string;
@@ -31,6 +41,7 @@ export type AuthErrorCode =
   | 'INVALID_DISPLAY_NAME'
   | 'USERNAME_TAKEN'
   | 'USER_NOT_FOUND'
+  | 'LEGACY_CREDENTIAL_NOT_SYNCED'
   | 'WRONG_PASSWORD'
   | 'USER_BANNED'
   | 'STORAGE_ERROR';
@@ -82,11 +93,16 @@ async function hashPasswordSha256(password: string, saltHex: string): Promise<st
 
 export function normalizeUsername(raw: string): string {
   return raw
-    .trim()
-    .replace(/^@+/, '')
+    .replace(/[@\s]+/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '')
     .slice(0, 24);
+}
+
+function isRawUsernameClean(raw: string): boolean {
+  const stripped = raw.replace(/[@\s]+/g, '').toLowerCase();
+  const normalized = normalizeUsername(raw);
+  return normalized.length >= 3 && normalized.length <= 24 && normalized === stripped;
 }
 
 export function isValidUsername(raw: string): boolean {
@@ -146,11 +162,203 @@ function emitAuth(user: UserProfile | null): void {
   listeners.forEach((cb) => cb(user));
 }
 
+interface RemoteUsernameRecord {
+  user?: UserProfile;
+  reelAuthor?: {
+    authorId: string;
+    authorName: string;
+    authorUsername: string;
+    authorAvatar: string;
+  };
+}
+
+export interface UsernameAvailabilityResult {
+  available: boolean;
+  normalized: string;
+  reason?: 'invalid' | 'reserved' | 'local' | 'remote_user' | 'remote_reel';
+}
+
+function upsertLocalUser(entry: StoredAuthUser): void {
+  const users = readUsers();
+  const norm = normalizeUsername(entry.username);
+  const idx = users.findIndex(
+    (u) => u.uid === entry.uid || (norm && normalizeUsername(u.username) === norm)
+  );
+  if (idx >= 0) {
+    users[idx] = entry;
+    writeUsers(users);
+  } else {
+    writeUsers([entry, ...users]);
+  }
+}
+
+async function syncCredentialToFirestore(
+  uid: string,
+  username: string,
+  passwordSalt: string,
+  passwordHash: string
+): Promise<void> {
+  if (!uid || !passwordSalt || !passwordHash) return;
+  try {
+    await setDoc(
+      doc(db, AUTH_CREDENTIALS_COLLECTION, uid),
+      {
+        uid,
+        username: normalizeUsername(username),
+        passwordSalt,
+        passwordHash,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+  } catch {
+    // Best-effort sync (rules may restrict extra collections)
+  }
+}
+
+async function findRemoteUsernameRecord(
+  normalized: string,
+  excludeUid?: string
+): Promise<RemoteUsernameRecord> {
+  const result: RemoteUsernameRecord = {};
+  if (!normalized || normalized.length < 3) return result;
+
+  // 1) Check Firestore users collection (exact lowercase match first)
+  try {
+    const exactQ = query(
+      collection(db, 'users'),
+      where('username', '==', normalized),
+      limit(5)
+    );
+    const exactSnap = await getDocs(exactQ);
+    const exactDoc = exactSnap.docs.find((d) => {
+      const data = d.data() as Partial<UserProfile>;
+      const docUid = data.uid || d.id;
+      return docUid !== excludeUid;
+    });
+    if (exactDoc) {
+      const data = exactDoc.data() as UserProfile;
+      result.user = normalizeUserRole({
+        ...data,
+        uid: data.uid || exactDoc.id,
+        username: normalizeUsername(data.username || normalized) || normalized,
+      });
+    } else {
+      // Fallback scan for legacy unnormalized usernames (e.g. "@modi", "Modi", trailing spaces)
+      const scanSnap = await getDocs(query(collection(db, 'users'), limit(200)));
+      const fuzzyDoc = scanSnap.docs.find((d) => {
+        const data = d.data() as Partial<UserProfile>;
+        const docUid = data.uid || d.id;
+        return docUid !== excludeUid && normalizeUsername(data.username || '') === normalized;
+      });
+      if (fuzzyDoc) {
+        const data = fuzzyDoc.data() as UserProfile;
+        result.user = normalizeUserRole({
+          ...data,
+          uid: data.uid || fuzzyDoc.id,
+          username: normalizeUsername(data.username || normalized) || normalized,
+        });
+      }
+    }
+  } catch {
+    // Firestore unavailable; continue to reels check / local fallback
+  }
+
+  // 2) Check Firestore reels collection for existing public author profiles (e.g. med @modi)
+  if (!result.user) {
+    try {
+      const reelExactQ = query(
+        collection(db, 'reels'),
+        where('authorUsername', '==', normalized),
+        limit(5)
+      );
+      const reelSnap = await getDocs(reelExactQ);
+      const matchDoc = reelSnap.docs.find((d) => {
+        const data = d.data() as { authorId?: string };
+        return !excludeUid || data.authorId !== excludeUid;
+      });
+      if (matchDoc) {
+        const data = matchDoc.data() as {
+          authorId?: string;
+          authorName?: string;
+          authorUsername?: string;
+          authorAvatar?: string;
+        };
+        result.reelAuthor = {
+          authorId: data.authorId || '',
+          authorName: data.authorName || normalized,
+          authorUsername: normalizeUsername(data.authorUsername || normalized) || normalized,
+          authorAvatar: data.authorAvatar || '',
+        };
+      } else {
+        const reelScanSnap = await getDocs(query(collection(db, 'reels'), limit(200)));
+        const fuzzyReel = reelScanSnap.docs.find((d) => {
+          const data = d.data() as { authorId?: string; authorUsername?: string };
+          return (
+            (!excludeUid || data.authorId !== excludeUid) &&
+            normalizeUsername(data.authorUsername || '') === normalized
+          );
+        });
+        if (fuzzyReel) {
+          const data = fuzzyReel.data() as {
+            authorId?: string;
+            authorName?: string;
+            authorUsername?: string;
+            authorAvatar?: string;
+          };
+          result.reelAuthor = {
+            authorId: data.authorId || '',
+            authorName: data.authorName || normalized,
+            authorUsername: normalizeUsername(data.authorUsername || normalized) || normalized,
+            authorAvatar: data.authorAvatar || '',
+          };
+        }
+      }
+    } catch {
+      // Firestore unavailable
+    }
+  }
+
+  return result;
+}
+
 export function isUsernameAvailable(rawUsername: string, excludeUid?: string): boolean {
   const normalized = normalizeUsername(rawUsername);
-  if (normalized.length < 3) return false;
+  if (normalized.length < 3 || normalized === OWNER_USERNAME) return false;
   const users = readUsers();
-  return !users.some((u) => u.username.toLowerCase() === normalized && u.uid !== excludeUid);
+  return !users.some(
+    (u) => normalizeUsername(u.username) === normalized && u.uid !== excludeUid
+  );
+}
+
+export async function checkUsernameAvailabilityRemote(
+  rawUsername: string,
+  excludeUid?: string
+): Promise<UsernameAvailabilityResult> {
+  const normalized = normalizeUsername(rawUsername);
+  if (normalized.length < 3) {
+    return { available: false, normalized, reason: 'invalid' };
+  }
+  if (normalized === OWNER_USERNAME) {
+    return { available: false, normalized, reason: 'reserved' };
+  }
+  const localUsers = readUsers();
+  if (
+    localUsers.some(
+      (u) => normalizeUsername(u.username) === normalized && u.uid !== excludeUid
+    )
+  ) {
+    return { available: false, normalized, reason: 'local' };
+  }
+
+  const remote = await findRemoteUsernameRecord(normalized, excludeUid);
+  if (remote.user) {
+    return { available: false, normalized, reason: 'remote_user' };
+  }
+  if (remote.reelAuthor) {
+    return { available: false, normalized, reason: 'remote_reel' };
+  }
+  return { available: true, normalized };
 }
 
 export function getCurrentSessionUser(): UserProfile | null {
@@ -190,8 +398,7 @@ export async function registerUser(params: {
   lang: Language;
 }): Promise<AuthResult> {
   const { lang } = params;
-  const trimmedRaw = params.username.trim().replace(/^@+/, '');
-  const username = normalizeUsername(trimmedRaw);
+  const username = normalizeUsername(params.username);
   const displayName = params.displayName.trim().slice(0, 50);
   const password = params.password;
 
@@ -206,13 +413,13 @@ export async function registerUser(params: {
     };
   }
 
-  if (username.length < 3 || username !== trimmedRaw.toLowerCase()) {
+  if (!isRawUsernameClean(params.username)) {
     return {
       ok: false,
       errorCode: 'INVALID_USERNAME',
       error:
         lang === 'ar'
-          ? 'اسم المستخدم يجب أن يكون 3 إلى 24 حرفاً إنجليزياً أو رقماً أو شرطة سفلية (_) بدون مسافات.'
+          ? 'اسم المستخدم يجب أن يكون 3 إلى 24 حرفاً إنجليزياً أو رقماً أو شرطة سفلية (_) بدون رموز خاصة.'
           : 'Username must be 3–24 characters using letters, numbers, or underscores only.',
     };
   }
@@ -240,14 +447,20 @@ export async function registerUser(params: {
   }
 
   const users = readUsers();
-  if (users.some((u) => u.username.toLowerCase() === username)) {
+  const availability = await checkUsernameAvailabilityRemote(username);
+  if (!availability.available) {
+    const linkedPublic =
+      availability.reason === 'remote_user' || availability.reason === 'remote_reel';
     return {
       ok: false,
       errorCode: 'USERNAME_TAKEN',
-      error:
-        lang === 'ar'
-          ? 'اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر.'
-          : 'This username is already taken. Please choose another.',
+      error: linkedPublic
+        ? lang === 'ar'
+          ? `اسم المستخدم (@${username}) مستخدم بالفعل ويرتبط بملف عام موجود. يرجى تسجيل الدخول بدلاً من إنشاء حساب جديد أو اختيار اسم آخر.`
+          : `Username @${username} is already taken and linked to an existing public profile. Please sign in instead or choose another username.`
+        : lang === 'ar'
+        ? 'اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر.'
+        : 'This username is already taken. Please choose another.',
     };
   }
 
@@ -303,8 +516,9 @@ export async function registerUser(params: {
 
   writeSession({ uid, username, signedInAt: now });
   const safeUser = stripSecrets(newUser);
-  // Best-effort sync to Firestore users/{uid} so Admin panel can manage users
+  // Sync public profile to Firestore users/{uid} and salted credentials to authCredentials/{uid}
   setDoc(doc(db, 'users', uid), safeUser, { merge: true }).catch(() => {});
+  syncCredentialToFirestore(uid, username, passwordSalt, passwordHash);
   emitAuth(safeUser);
   return { ok: true, user: safeUser };
 }
@@ -415,15 +629,129 @@ export async function loginUser(params: {
     return { ok: true, user: safeOwner };
   }
 
-  const idx = users.findIndex((u) => u.username.toLowerCase() === username);
+  const idx = users.findIndex((u) => normalizeUsername(u.username) === username);
   if (idx === -1) {
+    // Local cache miss — check Firestore users & reels so existing public profiles are never misreported as not found
+    const remote = await findRemoteUsernameRecord(username);
+    if (!remote.user && !remote.reelAuthor) {
+      return {
+        ok: false,
+        errorCode: 'USER_NOT_FOUND',
+        error:
+          lang === 'ar'
+            ? 'اسم المستخدم غير موجود. يمكنك إنشاء حساب جديد.'
+            : 'Username not found. Please create a new account.',
+      };
+    }
+
+    if (remote.user) {
+      const target = remote.user;
+      if (target.isBanned && !isPrimaryOwnerIdentity(target)) {
+        return {
+          ok: false,
+          errorCode: 'USER_BANNED',
+          error:
+            lang === 'ar'
+              ? 'تم حظر هذا الحساب من قبل الإدارة.'
+              : 'This account has been banned by an administrator.',
+        };
+      }
+
+      let remoteSalt = '';
+      let remoteHash = '';
+      try {
+        const credSnap = await getDoc(doc(db, AUTH_CREDENTIALS_COLLECTION, target.uid));
+        if (credSnap.exists()) {
+          const cred = credSnap.data() as { passwordSalt?: unknown; passwordHash?: unknown };
+          if (typeof cred.passwordSalt === 'string' && typeof cred.passwordHash === 'string') {
+            remoteSalt = cred.passwordSalt;
+            remoteHash = cred.passwordHash;
+          }
+        }
+      } catch {
+        // Unable to read credentials collection
+      }
+
+      if (!remoteSalt || !remoteHash) {
+        return {
+          ok: false,
+          errorCode: 'LEGACY_CREDENTIAL_NOT_SYNCED',
+          error:
+            lang === 'ar'
+              ? `تم العثور على الحساب (@${username}) المرتبط بالملف العام، لكن كلمة المرور محفوظة فقط على الجهاز الذي أُنشئ منه. سجّل الدخول من الجهاز الأصلي لمزامنتها تلقائياً، أو تواصل مع الأدمن.`
+              : `Account @${username} was found and linked to a public profile, but its password is only stored on the device where it was created. Sign in from the original device to sync automatically, or contact Admin.`,
+        };
+      }
+
+      let candidateHash = '';
+      try {
+        candidateHash = await hashPasswordSha256(password, remoteSalt);
+      } catch {
+        return {
+          ok: false,
+          errorCode: 'STORAGE_ERROR',
+          error:
+            lang === 'ar'
+              ? 'تعذر التحقق من كلمة المرور.'
+              : 'Could not verify password.',
+        };
+      }
+
+      if (!timingSafeEqualHex(candidateHash, remoteHash)) {
+        return {
+          ok: false,
+          errorCode: 'WRONG_PASSWORD',
+          error:
+            lang === 'ar'
+              ? 'كلمة المرور غير صحيحة.'
+              : 'Incorrect password.',
+        };
+      }
+
+      const now = Date.now();
+      const hydrated: StoredAuthUser = {
+        uid: target.uid,
+        email: target.email || '',
+        displayName: target.displayName || username,
+        username: normalizeUsername(target.username || username) || username,
+        photoURL: target.photoURL || '',
+        bio: target.bio || '',
+        role: target.role || 'user',
+        isSuperAdmin: target.isSuperAdmin,
+        isVerified: target.isVerified,
+        isBanned: target.isBanned,
+        followersCount: target.followersCount || 0,
+        followingIds: Array.isArray(target.followingIds) ? target.followingIds : [],
+        savedReelIds: Array.isArray(target.savedReelIds) ? target.savedReelIds : [],
+        extraClickCredits: target.extraClickCredits || 0,
+        totalWithdrawnUsd: target.totalWithdrawnUsd || 0,
+        deviceInfo: detectDevice(lang),
+        lastLoginAt: now,
+        createdAt: target.createdAt || now,
+        updatedAt: target.updatedAt || now,
+        passwordSalt: remoteSalt,
+        passwordHash: remoteHash,
+      };
+      upsertLocalUser(hydrated);
+      writeSession({ uid: hydrated.uid, username: hydrated.username, signedInAt: now });
+      const safeUser = stripSecrets(hydrated);
+      setDoc(
+        doc(db, 'users', safeUser.uid),
+        { ...safeUser, lastLoginAt: now },
+        { merge: true }
+      ).catch(() => {});
+      emitAuth(safeUser);
+      return { ok: true, user: safeUser };
+    }
+
+    // Found reels linked to @username even without a normalized users doc
     return {
       ok: false,
-      errorCode: 'USER_NOT_FOUND',
+      errorCode: 'LEGACY_CREDENTIAL_NOT_SYNCED',
       error:
         lang === 'ar'
-          ? 'اسم المستخدم غير موجود. يمكنك إنشاء حساب جديد.'
-          : 'Username not found. Please create a new account.',
+          ? `تم العثور على الملف العام (@${username}) المرتبط بمنشورات موجودة، لكن بيانات الدخول غير مزامنة على هذا الجهاز. سجّل الدخول من الجهاز الأصلي أو تواصل مع الأدمن.`
+          : `Public profile @${username} was found with existing posts, but its login credentials are not synced on this device. Sign in from the original device or contact Admin.`,
     };
   }
 
@@ -464,9 +792,42 @@ export async function loginUser(params: {
     };
   }
 
+  // Merge latest public profile fields from Firestore so local session & remote stay unified
+  let mergedRemote: Partial<UserProfile> = {};
+  try {
+    const remoteSnap = await getDoc(doc(db, 'users', matched.uid));
+    if (remoteSnap.exists()) {
+      mergedRemote = remoteSnap.data() as Partial<UserProfile>;
+    }
+  } catch {
+    // Keep local copy if offline
+  }
+
   const now = Date.now();
   const updated: StoredAuthUser = {
     ...matched,
+    displayName: mergedRemote.displayName || matched.displayName,
+    username: normalizeUsername(mergedRemote.username || matched.username) || username,
+    photoURL: mergedRemote.photoURL !== undefined ? mergedRemote.photoURL : matched.photoURL,
+    bio: mergedRemote.bio !== undefined ? mergedRemote.bio : matched.bio,
+    followersCount:
+      typeof mergedRemote.followersCount === 'number'
+        ? mergedRemote.followersCount
+        : matched.followersCount,
+    followingIds: Array.isArray(mergedRemote.followingIds)
+      ? mergedRemote.followingIds
+      : matched.followingIds,
+    savedReelIds: Array.isArray(mergedRemote.savedReelIds)
+      ? mergedRemote.savedReelIds
+      : matched.savedReelIds,
+    extraClickCredits:
+      typeof mergedRemote.extraClickCredits === 'number'
+        ? mergedRemote.extraClickCredits
+        : matched.extraClickCredits,
+    totalWithdrawnUsd:
+      typeof mergedRemote.totalWithdrawnUsd === 'number'
+        ? mergedRemote.totalWithdrawnUsd
+        : matched.totalWithdrawnUsd,
     deviceInfo: detectDevice(lang),
     lastLoginAt: now,
   };
@@ -477,6 +838,13 @@ export async function loginUser(params: {
   const safeUser = stripSecrets(updated);
   setDoc(doc(db, 'users', safeUser.uid), { ...safeUser, lastLoginAt: now }, { merge: true }).catch(
     () => {}
+  );
+  // Auto-sync legacy local credentials to Firestore on successful login from original device
+  syncCredentialToFirestore(
+    safeUser.uid,
+    safeUser.username,
+    updated.passwordSalt,
+    updated.passwordHash
   );
   emitAuth(safeUser);
   return { ok: true, user: safeUser };
@@ -511,7 +879,7 @@ export function updateStoredUserProfile(
             : 'Username must be at least 3 characters.',
       };
     }
-    if (users.some((u) => u.uid !== uid && u.username.toLowerCase() === nextUsername)) {
+    if (users.some((u) => u.uid !== uid && normalizeUsername(u.username) === nextUsername)) {
       return {
         ok: false,
         error:

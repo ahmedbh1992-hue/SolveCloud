@@ -35,6 +35,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
   query,
   setDoc,
@@ -62,6 +63,7 @@ import { formatCompactNumber, getTranslations } from '../lib/i18n';
 import { SupportChat } from './SupportChat';
 import { EscrowChatModal, getEscrowStatusMeta } from './EscrowChatModal';
 import { PasswordAuthForm } from './PasswordAuthForm';
+import { normalizeUsername } from '../services/authService';
 import {
   canViewerSeeReel,
   getReelClickLimit,
@@ -182,7 +184,11 @@ export function ProfileView({
       setPublicProfile(null);
       return;
     }
-    const lower = publicUsername.toLowerCase();
+    const lower = normalizeUsername(publicUsername);
+    if (!lower) {
+      setPublicProfile(null);
+      return;
+    }
     if (lower === OWNER_USERNAME) {
       const unsubOwner = onSnapshot(
         doc(db, 'users', OWNER_UID),
@@ -198,6 +204,7 @@ export function ProfileView({
       );
       return unsubOwner;
     }
+    let cancelled = false;
     const q = query(
       collection(db, 'users'),
       where('username', '==', lower),
@@ -210,12 +217,34 @@ export function ProfileView({
           const data = snap.docs[0].data() as UserProfile;
           setPublicProfile(normalizeUserRole({ ...data, uid: data.uid || snap.docs[0].id }));
         } else {
-          setPublicProfile(null);
+          // Fallback scan for legacy unnormalized usernames (e.g. "@modi" or "Modi")
+          getDocs(query(collection(db, 'users'), limit(200)))
+            .then((scanSnap) => {
+              if (cancelled) return;
+              const matchedDoc = scanSnap.docs.find((d) => {
+                const data = d.data() as Partial<UserProfile>;
+                return normalizeUsername(data.username || '') === lower;
+              });
+              if (matchedDoc) {
+                const data = matchedDoc.data() as UserProfile;
+                setPublicProfile(
+                  normalizeUserRole({ ...data, uid: data.uid || matchedDoc.id })
+                );
+              } else {
+                setPublicProfile(null);
+              }
+            })
+            .catch(() => {
+              if (!cancelled) setPublicProfile(null);
+            });
         }
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'users')
     );
-    return unsub;
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [isViewingOtherPublic, publicUsername]);
 
   // Listen to own withdrawal requests
@@ -299,7 +328,8 @@ export function ProfileView({
         ? reels.filter(
             (r) =>
               r.authorId === user.uid ||
-              r.authorUsername.toLowerCase() === user.username.toLowerCase()
+              normalizeUsername(r.authorUsername || '') ===
+                normalizeUsername(user.username || '')
           )
         : [],
     [reels, user]
@@ -312,10 +342,11 @@ export function ProfileView({
 
   const publicReels = useMemo(() => {
     if (!publicUsername) return [];
-    const target = publicUsername.toLowerCase();
+    const target = normalizeUsername(publicUsername);
+    if (!target) return [];
     return reels.filter(
       (r) =>
-        r.authorUsername.toLowerCase() === target &&
+        normalizeUsername(r.authorUsername || '') === target &&
         canViewerSeeReel(r, user, canAccessAdmin)
     );
   }, [reels, publicUsername, user, canAccessAdmin]);
@@ -368,10 +399,7 @@ export function ProfileView({
     e.preventDefault();
     if (!user) return;
     setSavingProfile(true);
-    const cleanUsername = editUsername
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, '')
-      .slice(0, 24) || user.username;
+    const cleanUsername = normalizeUsername(editUsername) || user.username;
     try {
       await onUpdateUserProfile({
         displayName: editName.trim().slice(0, 50) || user.displayName,
@@ -400,10 +428,10 @@ export function ProfileView({
     if (!user) return;
     const isSelfPost =
       reel.authorId === user.uid ||
-      reel.authorUsername.toLowerCase() === user.username.toLowerCase();
+      normalizeUsername(reel.authorUsername || '') === normalizeUsername(user.username || '');
     const isOwnerReel =
       reel.authorId === OWNER_UID ||
-      reel.authorUsername.toLowerCase() === OWNER_USERNAME;
+      normalizeUsername(reel.authorUsername || '') === OWNER_USERNAME;
     const canDelete =
       isSelfPost ||
       isOwnerUser(user) ||
