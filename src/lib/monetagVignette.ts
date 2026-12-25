@@ -1,13 +1,22 @@
+export const VIGNETTE_EVERY = 12;
+export const VIGNETTE_COOLDOWN_SECONDS = 90;
+export const VIGNETTE_FIRST_AD_DELAY_SECONDS = 90;
+
 export const vignetteConfig = {
   zoneId: '12564007',
   scriptSrc: 'https://n6wxm.com/vignette.min.js',
   enabled: true,
-  swipeInterval: 5,
-  cooldownSeconds: 120,
+  swipeInterval: VIGNETTE_EVERY,
+  cooldownSeconds: VIGNETTE_COOLDOWN_SECONDS,
+  firstAdDelaySeconds: VIGNETTE_FIRST_AD_DELAY_SECONDS,
 } as const;
 
 const VIDEO_SWIPES_KEY = 'videoSwipesCount';
 const LAST_VIGNETTE_AT_KEY = 'lastVignetteShownAt';
+const LAST_VIGNETTE_SWIPE_KEY = 'lastVignetteSwipeCount';
+const SESSION_STARTED_AT_KEY = 'vignetteSessionStartedAt';
+const FIRST_OFFER_OPENED_KEY = 'vignetteFirstOfferOpened';
+const INTERACTION_SUPPRESS_UNTIL_KEY = 'vignetteSuppressUntil';
 const VIGNETTE_SCRIPT_ID = 'monetag-vignette-script';
 const VIGNETTE_SCRIPT_ATTR = 'data-monetag-vignette';
 
@@ -22,6 +31,59 @@ export function isBioSearchEntry(): boolean {
     );
   } catch {
     return false;
+  }
+}
+
+export function initVignetteSession(now: number = Date.now()): number {
+  try {
+    const existing = Number(sessionStorage.getItem(SESSION_STARTED_AT_KEY));
+    if (Number.isFinite(existing) && existing > 0) return existing;
+    sessionStorage.setItem(SESSION_STARTED_AT_KEY, String(Math.floor(now)));
+  } catch {
+    // Ignore sessionStorage failures
+  }
+  return Math.floor(now);
+}
+
+export function readSessionStartedAt(now: number = Date.now()): number {
+  return initVignetteSession(now);
+}
+
+export function markFirstOfferSheetOpened(): void {
+  try {
+    sessionStorage.setItem(FIRST_OFFER_OPENED_KEY, '1');
+  } catch {
+    // Ignore sessionStorage failures
+  }
+}
+
+export function hasOpenedFirstOfferSheet(): boolean {
+  try {
+    return sessionStorage.getItem(FIRST_OFFER_OPENED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Briefly suppresses Vignette injection right after high-intent offer actions
+ * (Visit Link / Copy Code) so ads never intercept user conversions.
+ */
+export function suppressVignetteBriefly(durationMs = 15000): void {
+  try {
+    const until = Date.now() + Math.max(0, durationMs);
+    sessionStorage.setItem(INTERACTION_SUPPRESS_UNTIL_KEY, String(Math.floor(until)));
+  } catch {
+    // Ignore sessionStorage failures
+  }
+}
+
+function readSuppressUntil(): number {
+  try {
+    const raw = Number(sessionStorage.getItem(INTERACTION_SUPPRESS_UNTIL_KEY));
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
   }
 }
 
@@ -43,6 +105,24 @@ export function incrementVideoSwipesCount(): number {
     // Ignore sessionStorage failures
   }
   return next;
+}
+
+function readLastVignetteSwipeCount(): number {
+  try {
+    const raw = sessionStorage.getItem(LAST_VIGNETTE_SWIPE_KEY);
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeLastVignetteSwipeCount(count: number): void {
+  try {
+    sessionStorage.setItem(LAST_VIGNETTE_SWIPE_KEY, String(Math.floor(count)));
+  } catch {
+    // Ignore sessionStorage failures
+  }
 }
 
 export function readLastVignetteShownAt(): number {
@@ -105,14 +185,39 @@ export function shouldTriggerVignette(
   if (ctx.isOfferSheetOpen) return false;
   if (ctx.isOtherModalOpen) return false;
 
-  if (swipesCount <= 0 || swipesCount % vignetteConfig.swipeInterval !== 0) {
+  const now = ctx.now ?? Date.now();
+
+  // Never trigger right after Visit Link or Copy Code actions
+  const suppressUntil = readSuppressUntil();
+  if (suppressUntil > now) {
     return false;
   }
 
-  const now = ctx.now ?? Date.now();
+  // Require at least VIGNETTE_EVERY (12) swipes overall and since the last ad
+  const lastSwipeCount = readLastVignetteSwipeCount();
+  if (swipesCount < vignetteConfig.swipeInterval) {
+    return false;
+  }
+  if (lastSwipeCount > 0 && swipesCount - lastSwipeCount < vignetteConfig.swipeInterval) {
+    return false;
+  }
+
+  // Enforce minimum 90s cooldown persisted in localStorage / sessionStorage
   const lastShownAt = readLastVignetteShownAt();
   if (lastShownAt > 0 && now - lastShownAt < vignetteConfig.cooldownSeconds * 1000) {
     return false;
+  }
+
+  // Defer the very first ad until 90s of session elapsed OR first offer sheet opened
+  if (lastShownAt === 0) {
+    const sessionStartedAt = readSessionStartedAt(now);
+    const elapsedMs = now - sessionStartedAt;
+    if (
+      !hasOpenedFirstOfferSheet() &&
+      elapsedMs < vignetteConfig.firstAdDelaySeconds * 1000
+    ) {
+      return false;
+    }
   }
 
   if (hasActiveVignetteScript()) {
@@ -122,7 +227,7 @@ export function shouldTriggerVignette(
   return true;
 }
 
-export function injectVignetteScript(): boolean {
+export function injectVignetteScript(swipesCount?: number): boolean {
   if (typeof document === 'undefined') return false;
   if (hasActiveVignetteScript()) return false;
 
@@ -138,6 +243,9 @@ export function injectVignetteScript(): boolean {
 
   mountTarget.appendChild(script);
   writeLastVignetteShownAt(Date.now());
+  if (typeof swipesCount === 'number' && swipesCount > 0) {
+    writeLastVignetteSwipeCount(swipesCount);
+  }
   return true;
 }
 
@@ -146,5 +254,5 @@ export function recordVideoSwipeAndMaybeShowVignette(ctx: VignetteGuardContext):
   if (!shouldTriggerVignette(swipesCount, ctx)) {
     return false;
   }
-  return injectVignetteScript();
+  return injectVignetteScript(swipesCount);
 }

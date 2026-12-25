@@ -47,8 +47,11 @@ import {
   resolveSafeCountryCode,
 } from './lib/countries';
 import {
+  initVignetteSession,
   isBioSearchEntry,
+  markFirstOfferSheetOpened,
   recordVideoSwipeAndMaybeShowVignette,
+  suppressVignetteBriefly,
 } from './lib/monetagVignette';
 import { getTranslations } from './lib/i18n';
 import { updateDocumentSeo } from './lib/seoHead';
@@ -661,6 +664,7 @@ export default function App() {
   };
 
   const handleCopyPromo = async (code: string) => {
+    suppressVignetteBriefly(15000);
     try {
       await navigator.clipboard.writeText(code);
     } catch {
@@ -847,6 +851,7 @@ export default function App() {
     openInNewTab = true,
     recordClick = false
   ) => {
+    suppressVignetteBriefly(15000);
     const safeUrl = sanitizeExternalUrl(reel.productUrl || '');
     if (!safeUrl) {
       showToast(
@@ -967,8 +972,16 @@ export default function App() {
     }
   };
 
+  // Start Vignette session timer once on mount
+  useEffect(() => {
+    initVignetteSession();
+  }, []);
+
   // Keep Monetag Vignette guard flags fresh without recreating observer callbacks
   useEffect(() => {
+    if (offerSheetReelId) {
+      markFirstOfferSheetOpened();
+    }
     vignetteGuardsRef.current = {
       isSearching: searchOpen,
       isOfferSheetOpen: Boolean(offerSheetReelId),
@@ -1558,13 +1571,14 @@ export default function App() {
             }
           }}
           onCopyPromo={handleCopyPromo}
-          onCopyDealCode={(code) =>
+          onCopyDealCode={(code) => {
+            suppressVignetteBriefly(15000);
             showToast(
               lang === 'ar'
                 ? `تم نسخ كود العرض #${code}`
                 : `Copied deal code #${code}`
-            )
-          }
+            );
+          }}
           onCopyDealLink={() =>
             showToast(
               lang === 'ar'
