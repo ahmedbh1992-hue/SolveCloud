@@ -22,9 +22,6 @@ import {
   Lock,
   UserPlus,
   UserMinus,
-  KeyRound,
-  Copy,
-  Check,
 } from 'lucide-react';
 import {
   collection,
@@ -49,7 +46,6 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCompactNumber } from '../lib/i18n';
 import { sanitizeExternalUrl } from '../lib/linkVerifier';
 import {
-  createAdminRecoveryCode,
   listStoredUsers,
   normalizeUsername,
   updateStoredUserAdminFields,
@@ -110,12 +106,6 @@ export function AdminPanel({
   const [localUsers, setLocalUsers] = useState<UserProfile[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
-  const [issuedRecovery, setIssuedRecovery] = useState<{
-    username: string;
-    code: string;
-    expiresAt: number;
-  } | null>(null);
-  const [copiedRecovery, setCopiedRecovery] = useState(false);
 
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
   const [dealCodeDrafts, setDealCodeDrafts] = useState<Record<string, string>>({});
@@ -644,48 +634,6 @@ export function AdminPanel({
           ? `تم إلغاء توثيق @${target.username}`
           : `Unverified @${target.username}`
       );
-    } finally {
-      setBusyUserId(null);
-    }
-  };
-
-  const handleIssueRecoveryCode = async (target: UserProfile) => {
-    if (isOwnerUser(target)) {
-      onToast(
-        lang === 'ar'
-          ? 'لا يمكن إصدار رمز استرداد لحساب المالك'
-          : 'Cannot issue a recovery code for the Owner account',
-        'info'
-      );
-      return;
-    }
-    setBusyUserId(target.uid);
-    try {
-      const res = await createAdminRecoveryCode({
-        targetUid: target.uid.startsWith('orphan_') ? '' : target.uid,
-        targetUsername: target.username,
-        targetDisplayName: target.displayName,
-        targetPhotoURL: target.photoURL,
-        createdByUid: user.uid,
-        createdByName: user.displayName || user.username,
-        lang,
-      });
-      if (!res.ok || !res.code || !res.username || !res.expiresAt) {
-        onToast(
-          res.error ||
-            (lang === 'ar'
-              ? 'تعذر إصدار رمز الاسترداد'
-              : 'Could not issue recovery code'),
-          'error'
-        );
-        return;
-      }
-      setCopiedRecovery(false);
-      setIssuedRecovery({
-        username: res.username,
-        code: res.code,
-        expiresAt: res.expiresAt,
-      });
     } finally {
       setBusyUserId(null);
     }
@@ -1409,18 +1357,6 @@ export function AdminPanel({
                             </span>
                           )}
 
-                          {!targetIsOwner && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleIssueRecoveryCode(u)}
-                              className="h-9 px-3 rounded-xl border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 text-xs font-medium text-sky-200 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap"
-                            >
-                              <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                              <span>{lang === 'ar' ? 'رمز استرداد' : 'Recovery Code'}</span>
-                            </button>
-                          )}
-
                           {showAdminRoleBtn && !isOrphan && (
                             <button
                               type="button"
@@ -1721,94 +1657,6 @@ export function AdminPanel({
         onClose={() => setSelectedEscrow(null)}
         onToast={onToast}
       />
-
-      {/* Issued One-Time Account Recovery Code Modal */}
-      {issuedRecovery && (
-        <div
-          className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setIssuedRecovery(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl bg-zinc-900 border border-white/15 p-5 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-300 flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-white">
-                    {lang === 'ar' ? 'رمز استرداد لمرة واحدة' : 'One-Time Recovery Code'}
-                  </h3>
-                  <p dir="ltr" className="text-xs text-zinc-400 font-mono truncate">
-                    @{issuedRecovery.username}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIssuedRecovery(null)}
-                className="w-8 h-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-300 flex items-center justify-center shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="rounded-2xl bg-black/40 border border-sky-400/30 px-4 py-3 text-center space-y-1">
-              <p
-                dir="ltr"
-                className="text-2xl font-black font-mono tracking-[0.18em] text-sky-200 select-all"
-              >
-                {issuedRecovery.code}
-              </p>
-              <p className="text-[11px] text-zinc-400">
-                {lang === 'ar'
-                  ? 'صالح لمدة 24 ساعة ويُستخدم مرة واحدة فقط لتفعيل كلمة مرور جديدة مع الاحتفاظ بجميع المنشورات.'
-                  : 'Valid for 24 hours, single-use only. Sets a new password while keeping all existing posts intact.'}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(issuedRecovery.code);
-                  } catch {
-                    // Fallback ignored
-                  }
-                  setCopiedRecovery(true);
-                  onToast(lang === 'ar' ? 'تم نسخ رمز الاسترداد' : 'Recovery code copied');
-                  window.setTimeout(() => setCopiedRecovery(false), 1800);
-                }}
-                className="h-10 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-100 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-              >
-                {copiedRecovery ? (
-                  <>
-                    <Check className="w-4 h-4 text-emerald-400" />
-                    <span>{lang === 'ar' ? 'تم النسخ' : 'Copied'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4" />
-                    <span>{lang === 'ar' ? 'نسخ الرمز' : 'Copy Code'}</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setIssuedRecovery(null)}
-                className="h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 text-xs font-semibold"
-              >
-                {lang === 'ar' ? 'إغلاق' : 'Close'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

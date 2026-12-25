@@ -11,7 +11,6 @@ import {
   Smartphone,
   Tablet,
   Monitor,
-  KeyRound,
 } from 'lucide-react';
 import type { Language, UserProfile } from '../types';
 import { detectDevice } from '../lib/device';
@@ -19,7 +18,6 @@ import {
   checkUsernameAvailabilityRemote,
   loginUser,
   normalizeUsername,
-  recoverAccountWithCode,
   registerUser,
   type UsernameAvailabilityResult,
 } from '../services/authService';
@@ -31,15 +29,13 @@ interface PasswordAuthFormProps {
 
 export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
   const device = useMemo(() => detectDevice(lang), [lang]);
-  const [mode, setMode] = useState<'signin' | 'signup' | 'recover'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [recoveryCode, setRecoveryCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState('');
-  const [needsRecovery, setNeedsRecovery] = useState(false);
   const [availability, setAvailability] = useState<{
     state: 'idle' | 'checking' | 'available' | 'taken';
     reason?: UsernameAvailabilityResult['reason'];
@@ -92,46 +88,30 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorText('');
-    setNeedsRecovery(false);
     setSubmitting(true);
 
     try {
       const result =
         mode === 'signin'
           ? await loginUser({ username, password, lang })
-          : mode === 'signup'
-          ? await registerUser({ username, password, displayName, lang })
-          : await recoverAccountWithCode({
-              username,
-              recoveryCode,
-              newPassword: password,
-              lang,
-            });
+          : await registerUser({ username, password, displayName, lang });
 
       if (!result.ok || !result.user) {
         setErrorText(
           result.error || (lang === 'ar' ? 'حدث خطأ، حاول مجدداً.' : 'Something went wrong.')
         );
-        if (result.errorCode === 'LEGACY_CREDENTIAL_NOT_SYNCED') {
-          setNeedsRecovery(true);
-        }
         return;
       }
 
       setPassword('');
-      setRecoveryCode('');
       onSuccess(
         mode === 'signin'
           ? lang === 'ar'
             ? `مرحباً بعودتك، ${result.user.displayName}`
             : `Welcome back, ${result.user.displayName}`
-          : mode === 'recover'
-          ? lang === 'ar'
-            ? `تم تفعيل ومزامنة حسابك (@${result.user.username}) مع الحفاظ على جميع منشوراتك`
-            : `Account @${result.user.username} recovered and synced with all existing posts`
           : lang === 'ar'
-          ? `تم إنشاء حسابك (@${result.user.username}) وتسجيل الدخول تلقائياً`
-          : `Account @${result.user.username} created and signed in`,
+          ? `تم إنشاء/ربط حسابك (@${result.user.username}) وتسجيل الدخول تلقائياً`
+          : `Account @${result.user.username} ready and signed in`,
         result.user
       );
     } finally {
@@ -166,10 +146,9 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
           onClick={() => {
             setMode('signin');
             setErrorText('');
-            setNeedsRecovery(false);
           }}
           className={`min-h-[40px] rounded-xl text-xs font-semibold transition-all ${
-            mode === 'signin' || mode === 'recover'
+            mode === 'signin'
               ? 'bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-md shadow-rose-500/20'
               : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
           }`}
@@ -181,7 +160,6 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
           onClick={() => {
             setMode('signup');
             setErrorText('');
-            setNeedsRecovery(false);
           }}
           className={`min-h-[40px] rounded-xl text-xs font-semibold transition-all ${
             mode === 'signup'
@@ -192,27 +170,6 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
           {lang === 'ar' ? 'إنشاء حساب جديد' : 'Create Account'}
         </button>
       </div>
-
-      {mode === 'recover' && (
-        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/30 text-xs text-sky-200">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <KeyRound className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {lang === 'ar' ? 'تفعيل ومزامنة حساب برمز الأدمن' : 'Activate / Recover with Admin Code'}
-            </span>
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('signin');
-              setErrorText('');
-            }}
-            className="text-[11px] font-semibold text-sky-300 hover:text-white underline shrink-0"
-          >
-            {lang === 'ar' ? 'رجوع' : 'Back'}
-          </button>
-        </div>
-      )}
 
       {/* Display Name (Sign Up only) */}
       {mode === 'signup' && (
@@ -294,12 +251,11 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
             className="w-full min-h-[46px] bg-white/[0.04] border border-white/10 rounded-xl ps-10 pe-3.5 text-sm text-zinc-100 font-mono placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
           />
         </div>
-        {mode === 'signup' &&
-        (availability.reason === 'remote_user' || availability.reason === 'remote_reel') ? (
-          <p className="text-[11px] text-amber-300">
+        {mode === 'signup' && availability.reason === 'claimable_profile' ? (
+          <p className="text-[11px] text-emerald-300">
             {lang === 'ar'
-              ? `اسم المستخدم (@${normalized}) مرتبط بملف عام موجود. سجّل الدخول أو اختر اسماً آخر.`
-              : `@${normalized} is linked to an existing public profile. Sign in or choose another username.`}
+              ? `سيتم ربط كلمة المرور بالملف العام الموجود (@${normalized}) مع الاحتفاظ بجميع منشوراته.`
+              : `Password will link to the existing @${normalized} public profile and keep all its posts.`}
           </p>
         ) : mode === 'signup' ? (
           <p className="text-[11px] text-zinc-500">
@@ -310,40 +266,10 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
         ) : null}
       </div>
 
-      {/* One-Time Recovery Code (Recover mode only) */}
-      {mode === 'recover' && (
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium text-zinc-300">
-            {lang === 'ar' ? 'رمز الاسترداد من الأدمن' : 'Admin Recovery Code'}
-          </label>
-          <div className="relative">
-            <KeyRound className="w-4 h-4 text-sky-400 absolute top-1/2 -translate-y-1/2 start-3.5" />
-            <input
-              type="text"
-              dir="ltr"
-              required
-              value={recoveryCode}
-              onChange={(e) => {
-                setRecoveryCode(e.target.value.toUpperCase());
-                setErrorText('');
-              }}
-              placeholder="XXXX-XXXX"
-              className="w-full min-h-[46px] bg-white/[0.04] border border-sky-400/35 rounded-xl ps-10 pe-3.5 text-sm text-sky-100 font-mono tracking-wider placeholder:text-zinc-500 focus:outline-none focus:border-sky-300/60 transition-colors"
-            />
-          </div>
-        </div>
-      )}
-
       {/* Password */}
       <div className="space-y-1.5">
         <label className="text-xs font-medium text-zinc-300">
-          {mode === 'recover'
-            ? lang === 'ar'
-              ? 'كلمة المرور الجديدة'
-              : 'New Password'
-            : lang === 'ar'
-            ? 'كلمة المرور'
-            : 'Password'}
+          {lang === 'ar' ? 'كلمة المرور' : 'Password'}
         </label>
         <div className="relative">
           <Lock className="w-4 h-4 text-zinc-500 absolute top-1/2 -translate-y-1/2 start-3.5" />
@@ -351,7 +277,7 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
             type={showPassword ? 'text' : 'password'}
             dir="ltr"
             required
-            minLength={mode === 'signup' || mode === 'recover' ? 6 : 1}
+            minLength={mode === 'signup' ? 6 : 1}
             autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
             value={password}
             onChange={(e) => {
@@ -376,42 +302,15 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
         <span>
           {lang === 'ar'
-            ? 'تُشفّر كلمة المرور بـ SHA-256 وتُزامَن بشكل آمن عبر جميع الأجهزة.'
-            : 'Password is salted & SHA-256 hashed and synced securely across devices.'}
+            ? 'تُشفّر كلمة المرور بـ SHA-256 وتُحفظ جلستك تلقائياً.'
+            : 'Password is salted & SHA-256 hashed and your session stays signed in automatically.'}
         </span>
       </p>
 
       {errorText && (
-        <div
-          className={`rounded-xl border px-3 py-2.5 text-xs space-y-2 ${
-            needsRecovery
-              ? 'bg-amber-500/10 border-amber-400/35 text-amber-200'
-              : 'bg-rose-500/10 border-rose-500/25 text-rose-300'
-          }`}
-        >
-          <div className="flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span className="leading-relaxed">{errorText}</span>
-          </div>
-          {needsRecovery && (
-            <button
-              type="button"
-              onClick={() => {
-                setMode('recover');
-                setErrorText('');
-                setNeedsRecovery(false);
-                setPassword('');
-              }}
-              className="w-full h-9 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-100 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {lang === 'ar'
-                  ? 'استرداد / تفعيل الحساب برمز الأدمن'
-                  : 'Recover / Activate with Admin Code'}
-              </span>
-            </button>
-          )}
+        <div className="flex items-start gap-2 rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2.5 text-xs text-rose-300">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span className="leading-relaxed">{errorText}</span>
         </div>
       )}
 
@@ -431,36 +330,10 @@ export function PasswordAuthForm({ lang, onSuccess }: PasswordAuthFormProps) {
           ? lang === 'ar'
             ? 'تسجيل الدخول'
             : 'Sign In'
-          : mode === 'recover'
-          ? lang === 'ar'
-            ? 'تفعيل الحساب وتسجيل الدخول'
-            : 'Activate & Sign In'
           : lang === 'ar'
           ? 'إنشاء الحساب والدخول'
           : 'Create Account'}
       </button>
-
-      {mode === 'signin' && (
-        <div className="text-center">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('recover');
-              setErrorText('');
-              setNeedsRecovery(false);
-              setPassword('');
-            }}
-            className="text-xs text-sky-300 hover:text-sky-200 underline-offset-4 hover:underline inline-flex items-center gap-1 transition-colors"
-          >
-            <KeyRound className="w-3 h-3" />
-            <span>
-              {lang === 'ar'
-                ? 'لديك رمز استرداد / تفعيل حساب؟'
-                : 'Have a recovery / activation code?'}
-            </span>
-          </button>
-        </div>
-      )}
     </form>
   );
 }

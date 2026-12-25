@@ -178,7 +178,7 @@ interface RemoteUsernameRecord {
 export interface UsernameAvailabilityResult {
   available: boolean;
   normalized: string;
-  reason?: 'invalid' | 'reserved' | 'local' | 'remote_user' | 'remote_reel';
+  reason?: 'invalid' | 'reserved' | 'local' | 'remote_user' | 'claimable_profile';
 }
 
 function upsertLocalUser(entry: StoredAuthUser): void {
@@ -670,6 +670,29 @@ export function isUsernameAvailable(rawUsername: string, excludeUid?: string): b
   );
 }
 
+async function readRemoteCredential(
+  uid: string
+): Promise<{ passwordSalt: string; passwordHash: string } | null> {
+  if (!uid) return null;
+  try {
+    const credSnap = await getDoc(doc(db, AUTH_CREDENTIALS_COLLECTION, uid));
+    if (credSnap.exists()) {
+      const cred = credSnap.data() as { passwordSalt?: unknown; passwordHash?: unknown };
+      if (
+        typeof cred.passwordSalt === 'string' &&
+        cred.passwordSalt &&
+        typeof cred.passwordHash === 'string' &&
+        cred.passwordHash
+      ) {
+        return { passwordSalt: cred.passwordSalt, passwordHash: cred.passwordHash };
+      }
+    }
+  } catch {
+    // Firestore credential doc unavailable
+  }
+  return null;
+}
+
 export async function checkUsernameAvailabilityRemote(
   rawUsername: string,
   excludeUid?: string
@@ -692,10 +715,20 @@ export async function checkUsernameAvailabilityRemote(
 
   const remote = await findRemoteUsernameRecord(normalized, excludeUid);
   if (remote.user) {
-    return { available: false, normalized, reason: 'remote_user' };
+    const cred = await readRemoteCredential(remote.user.uid);
+    if (cred) {
+      return { available: false, normalized, reason: 'remote_user' };
+    }
+    return { available: true, normalized, reason: 'claimable_profile' };
   }
   if (remote.reelAuthor) {
-    return { available: false, normalized, reason: 'remote_reel' };
+    if (remote.reelAuthor.authorId) {
+      const cred = await readRemoteCredential(remote.reelAuthor.authorId);
+      if (cred) {
+        return { available: false, normalized, reason: 'remote_user' };
+      }
+    }
+    return { available: true, normalized, reason: 'claimable_profile' };
   }
   return { available: true, normalized };
 }
@@ -786,21 +819,52 @@ export async function registerUser(params: {
   }
 
   const users = readUsers();
-  const availability = await checkUsernameAvailabilityRemote(username);
-  if (!availability.available) {
-    const linkedPublic =
-      availability.reason === 'remote_user' || availability.reason === 'remote_reel';
+  if (users.some((u) => normalizeUsername(u.username) === username)) {
     return {
       ok: false,
       errorCode: 'USERNAME_TAKEN',
-      error: linkedPublic
-        ? lang === 'ar'
-          ? `اسم المستخدم (@${username}) مستخدم بالفعل ويرتبط بملف عام موجود. يرجى تسجيل الدخول بدلاً من إنشاء حساب جديد أو اختيار اسم آخر.`
-          : `Username @${username} is already taken and linked to an existing public profile. Please sign in instead or choose another username.`
-        : lang === 'ar'
-        ? 'اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر.'
-        : 'This username is already taken. Please choose another.',
+      error:
+        lang === 'ar'
+          ? 'اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر أو تسجيل الدخول.'
+          : 'This username is already taken. Please sign in or choose another.',
     };
+  }
+
+  const remote = await findRemoteUsernameRecord(username);
+  if (remote.user) {
+    const existingCred = await readRemoteCredential(remote.user.uid);
+    if (existingCred) {
+      return {
+        ok: false,
+        errorCode: 'USERNAME_TAKEN',
+        error:
+          lang === 'ar'
+            ? `اسم المستخدم (@${username}) مسجل بالفعل. يرجى تسجيل الدخول بكلمة المرور.`
+            : `Username @${username} is already registered. Please sign in with your password.`,
+      };
+    }
+    if (remote.user.isBanned && !isPrimaryOwnerIdentity(remote.user)) {
+      return {
+        ok: false,
+        errorCode: 'USER_BANNED',
+        error:
+          lang === 'ar'
+            ? 'تم حظر هذا الحساب من قبل الإدارة.'
+            : 'This account has been banned by an administrator.',
+      };
+    }
+  } else if (remote.reelAuthor?.authorId) {
+    const existingCred = await readRemoteCredential(remote.reelAuthor.authorId);
+    if (existingCred) {
+      return {
+        ok: false,
+        errorCode: 'USERNAME_TAKEN',
+        error:
+          lang === 'ar'
+            ? `اسم المستخدم (@${username}) مسجل بالفعل. يرجى تسجيل الدخول بكلمة المرور.`
+            : `Username @${username} is already registered. Please sign in with your password.`,
+      };
+    }
   }
 
   let passwordSalt = '';
@@ -821,38 +885,40 @@ export async function registerUser(params: {
 
   const now = Date.now();
   const deviceInfo = detectDevice(lang);
-  const uid = `u_${generateRandomHex(8)}`;
+  // Preserve existing public profile UID & metadata when linking a credential-less profile (e.g. @modi)
+  const existingUser = remote.user;
+  const uid =
+    existingUser?.uid ||
+    remote.reelAuthor?.authorId ||
+    `u_${generateRandomHex(8)}`;
   const newUser: StoredAuthUser = {
     uid,
-    email: '',
-    displayName,
+    email: existingUser?.email || '',
+    displayName:
+      existingUser?.displayName ||
+      remote.reelAuthor?.authorName ||
+      displayName,
     username,
-    photoURL: '',
-    bio: '',
-    role: 'user',
-    followersCount: 0,
-    followingIds: [],
-    savedReelIds: [],
-    extraClickCredits: 0,
-    totalWithdrawnUsd: 0,
+    photoURL: existingUser?.photoURL || remote.reelAuthor?.authorAvatar || '',
+    bio: existingUser?.bio || '',
+    role: existingUser?.role === 'owner' ? 'user' : existingUser?.role || 'user',
+    isSuperAdmin: false,
+    isVerified: Boolean(existingUser?.isVerified),
+    isBanned: Boolean(existingUser?.isBanned),
+    followersCount: existingUser?.followersCount || 0,
+    followingIds: Array.isArray(existingUser?.followingIds) ? existingUser.followingIds : [],
+    savedReelIds: Array.isArray(existingUser?.savedReelIds) ? existingUser.savedReelIds : [],
+    extraClickCredits: existingUser?.extraClickCredits || 0,
+    totalWithdrawnUsd: existingUser?.totalWithdrawnUsd || 0,
     deviceInfo,
     lastLoginAt: now,
-    createdAt: now,
+    createdAt: existingUser?.createdAt || now,
+    updatedAt: now,
     passwordSalt,
     passwordHash,
   };
 
-  if (!writeUsers([newUser, ...users])) {
-    return {
-      ok: false,
-      errorCode: 'STORAGE_ERROR',
-      error:
-        lang === 'ar'
-          ? 'تعذر حفظ الحساب في تخزين المتصفح.'
-          : 'Could not save account to browser storage.',
-    };
-  }
-
+  upsertLocalUser(newUser);
   writeSession({ uid, username, signedInAt: now });
   const safeUser = stripSecrets(newUser);
   // Sync public profile to Firestore users/{uid} and salted credentials to authCredentials/{uid}
@@ -972,7 +1038,7 @@ export async function loginUser(params: {
 
   const idx = users.findIndex((u) => normalizeUsername(u.username) === username);
   if (idx === -1) {
-    // Local cache miss — check Firestore users & reels so existing public profiles are never misreported as not found
+    // Check shared Firestore users & reels directly so existing profiles work on any device
     const remote = await findRemoteUsernameRecord(username);
     if (!remote.user && !remote.reelAuthor) {
       return {
@@ -985,48 +1051,32 @@ export async function loginUser(params: {
       };
     }
 
-    if (remote.user) {
-      const target = remote.user;
-      if (target.isBanned && !isPrimaryOwnerIdentity(target)) {
-        return {
-          ok: false,
-          errorCode: 'USER_BANNED',
-          error:
-            lang === 'ar'
-              ? 'تم حظر هذا الحساب من قبل الإدارة.'
-              : 'This account has been banned by an administrator.',
-        };
-      }
+    const targetUser = remote.user;
+    if (targetUser?.isBanned && !isPrimaryOwnerIdentity(targetUser)) {
+      return {
+        ok: false,
+        errorCode: 'USER_BANNED',
+        error:
+          lang === 'ar'
+            ? 'تم حظر هذا الحساب من قبل الإدارة.'
+            : 'This account has been banned by an administrator.',
+      };
+    }
 
-      let remoteSalt = '';
-      let remoteHash = '';
-      try {
-        const credSnap = await getDoc(doc(db, AUTH_CREDENTIALS_COLLECTION, target.uid));
-        if (credSnap.exists()) {
-          const cred = credSnap.data() as { passwordSalt?: unknown; passwordHash?: unknown };
-          if (typeof cred.passwordSalt === 'string' && typeof cred.passwordHash === 'string') {
-            remoteSalt = cred.passwordSalt;
-            remoteHash = cred.passwordHash;
-          }
-        }
-      } catch {
-        // Unable to read credentials collection
-      }
+    const resolvedUid =
+      targetUser?.uid ||
+      remote.reelAuthor?.authorId ||
+      `u_${generateRandomHex(8)}`;
+    const existingCred = await readRemoteCredential(resolvedUid);
 
-      if (!remoteSalt || !remoteHash) {
-        return {
-          ok: false,
-          errorCode: 'LEGACY_CREDENTIAL_NOT_SYNCED',
-          error:
-            lang === 'ar'
-              ? `تم العثور على الحساب (@${username}) المرتبط بالملف العام، لكن كلمة المرور محفوظة فقط على الجهاز الذي أُنشئ منه. سجّل الدخول من الجهاز الأصلي لمزامنتها تلقائياً، أو تواصل مع الأدمن.`
-              : `Account @${username} was found and linked to a public profile, but its password is only stored on the device where it was created. Sign in from the original device to sync automatically, or contact Admin.`,
-        };
-      }
+    let passwordSalt = '';
+    let passwordHash = '';
 
+    if (existingCred) {
+      // Credential record exists: verify password directly
       let candidateHash = '';
       try {
-        candidateHash = await hashPasswordSha256(password, remoteSalt);
+        candidateHash = await hashPasswordSha256(password, existingCred.passwordSalt);
       } catch {
         return {
           ok: false,
@@ -1037,8 +1087,7 @@ export async function loginUser(params: {
               : 'Could not verify password.',
         };
       }
-
-      if (!timingSafeEqualHex(candidateHash, remoteHash)) {
+      if (!timingSafeEqualHex(candidateHash, existingCred.passwordHash)) {
         return {
           ok: false,
           errorCode: 'WRONG_PASSWORD',
@@ -1048,52 +1097,81 @@ export async function loginUser(params: {
               : 'Incorrect password.',
         };
       }
+      passwordSalt = existingCred.passwordSalt;
+      passwordHash = existingCred.passwordHash;
+    } else {
+      // Existing public profile (e.g. @modi) has no credential record yet:
+      // allow linking/saving password directly on first sign-in while keeping exact same UID & posts.
+      if (!password || password.length < 6) {
+        return {
+          ok: false,
+          errorCode: 'INVALID_PASSWORD',
+          error:
+            lang === 'ar'
+              ? 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.'
+              : 'Password must be at least 6 characters.',
+        };
+      }
+      try {
+        passwordSalt = generateRandomHex(16);
+        passwordHash = await hashPasswordSha256(password, passwordSalt);
+      } catch {
+        return {
+          ok: false,
+          errorCode: 'STORAGE_ERROR',
+          error:
+            lang === 'ar'
+              ? 'تعذر تشفير كلمة المرور.'
+              : 'Could not hash password.',
+        };
+      }
+    }
 
-      const now = Date.now();
-      const hydrated: StoredAuthUser = {
-        uid: target.uid,
-        email: target.email || '',
-        displayName: target.displayName || username,
-        username: normalizeUsername(target.username || username) || username,
-        photoURL: target.photoURL || '',
-        bio: target.bio || '',
-        role: target.role || 'user',
-        isSuperAdmin: target.isSuperAdmin,
-        isVerified: target.isVerified,
-        isBanned: target.isBanned,
-        followersCount: target.followersCount || 0,
-        followingIds: Array.isArray(target.followingIds) ? target.followingIds : [],
-        savedReelIds: Array.isArray(target.savedReelIds) ? target.savedReelIds : [],
-        extraClickCredits: target.extraClickCredits || 0,
-        totalWithdrawnUsd: target.totalWithdrawnUsd || 0,
-        deviceInfo: detectDevice(lang),
-        lastLoginAt: now,
-        createdAt: target.createdAt || now,
-        updatedAt: target.updatedAt || now,
-        passwordSalt: remoteSalt,
-        passwordHash: remoteHash,
-      };
-      upsertLocalUser(hydrated);
-      writeSession({ uid: hydrated.uid, username: hydrated.username, signedInAt: now });
-      const safeUser = stripSecrets(hydrated);
+    const now = Date.now();
+    const hydrated: StoredAuthUser = {
+      uid: resolvedUid,
+      email: targetUser?.email || '',
+      displayName:
+        targetUser?.displayName ||
+        remote.reelAuthor?.authorName ||
+        username,
+      username:
+        normalizeUsername(targetUser?.username || remote.reelAuthor?.authorUsername || username) ||
+        username,
+      photoURL: targetUser?.photoURL || remote.reelAuthor?.authorAvatar || '',
+      bio: targetUser?.bio || '',
+      role: targetUser?.role === 'owner' ? 'user' : targetUser?.role || 'user',
+      isSuperAdmin: Boolean(targetUser?.isSuperAdmin),
+      isVerified: Boolean(targetUser?.isVerified),
+      isBanned: Boolean(targetUser?.isBanned),
+      followersCount: targetUser?.followersCount || 0,
+      followingIds: Array.isArray(targetUser?.followingIds) ? targetUser.followingIds : [],
+      savedReelIds: Array.isArray(targetUser?.savedReelIds) ? targetUser.savedReelIds : [],
+      extraClickCredits: targetUser?.extraClickCredits || 0,
+      totalWithdrawnUsd: targetUser?.totalWithdrawnUsd || 0,
+      deviceInfo: detectDevice(lang),
+      lastLoginAt: now,
+      createdAt: targetUser?.createdAt || now,
+      updatedAt: now,
+      passwordSalt,
+      passwordHash,
+    };
+
+    upsertLocalUser(hydrated);
+    writeSession({ uid: hydrated.uid, username: hydrated.username, signedInAt: now });
+    const safeUser = stripSecrets(hydrated);
+    await Promise.allSettled([
       setDoc(
         doc(db, 'users', safeUser.uid),
         { ...safeUser, lastLoginAt: now },
         { merge: true }
-      ).catch(() => {});
-      emitAuth(safeUser);
-      return { ok: true, user: safeUser };
-    }
-
-    // Found reels linked to @username even without a normalized users doc
-    return {
-      ok: false,
-      errorCode: 'LEGACY_CREDENTIAL_NOT_SYNCED',
-      error:
-        lang === 'ar'
-          ? `تم العثور على الملف العام (@${username}) المرتبط بمنشورات موجودة، لكن بيانات الدخول غير مزامنة على هذا الجهاز. سجّل الدخول من الجهاز الأصلي أو تواصل مع الأدمن.`
-          : `Public profile @${username} was found with existing posts, but its login credentials are not synced on this device. Sign in from the original device or contact Admin.`,
-    };
+      ),
+      existingCred
+        ? Promise.resolve({ synced: true })
+        : syncCredentialToFirestore(safeUser.uid, safeUser.username, passwordSalt, passwordHash),
+    ]);
+    emitAuth(safeUser);
+    return { ok: true, user: safeUser };
   }
 
   const matched = users[idx];
