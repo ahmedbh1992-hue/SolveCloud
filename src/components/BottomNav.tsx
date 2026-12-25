@@ -1,6 +1,7 @@
 import { Clapperboard, ShoppingBag, Newspaper, PlusSquare, User, ShieldCheck, Settings } from 'lucide-react';
 import type { Language, NavTab, UserProfile } from '../types';
 import { getTranslations } from '../lib/i18n';
+import { UserAvatar } from './UserAvatar';
 
 interface BottomNavProps {
   lang: Language;
@@ -133,11 +134,13 @@ export function BottomNav({
               onClick={() => onSelectTab('profile')}
               className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.06] border border-transparent hover:border-white/10 transition-colors text-start"
             >
-              <img
-                src={user.photoURL || '/src/assets/images/reel_tech_headphones_1797651175739.jpg'}
-                alt={user.displayName}
-                referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-full object-cover border border-white/15 shrink-0"
+              <UserAvatar
+                src={user.photoURL}
+                name={user.displayName}
+                username={user.username}
+                className="w-8 h-8"
+                textClassName="text-xs"
+                iconClassName="w-3.5 h-3.5"
               />
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-white truncate">{user.displayName}</p>

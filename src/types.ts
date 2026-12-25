@@ -39,6 +39,7 @@ export interface UserProfile {
   isVerified?: boolean;
   isBanned?: boolean;
   followersCount: number;
+  followingCount?: number;
   followingIds: string[];
   savedReelIds: string[];
   extraClickCredits: number;
@@ -127,6 +128,8 @@ export interface ReelComment {
   createdAt: number;
 }
 
+export type SeoCoverSource = 'manual' | 'link' | 'none';
+
 export interface SeoGuide {
   id: string;
   slug: string;
@@ -141,6 +144,7 @@ export interface SeoGuide {
   categoryAr: string;
   categoryEn: string;
   coverImage: string;
+  coverImageSource?: SeoCoverSource;
   authorId?: string;
   authorName: string;
   title?: string;
@@ -250,7 +254,7 @@ export interface ModeratorEntry {
   createdAt: number;
 }
 
-export type LegalDocType = 'privacy' | 'terms' | 'disclaimer';
+export type LegalDocType = 'privacy' | 'terms' | 'disclaimer' | 'earning_terms';
 
 export interface CountryOption {
   code: string;

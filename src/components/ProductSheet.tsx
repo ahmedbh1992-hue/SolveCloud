@@ -15,6 +15,7 @@ import type { Language, ReelPost } from '../types';
 import { formatCompactNumber, getTranslations } from '../lib/i18n';
 import { getLinkCategoryLabel } from '../lib/linkVerifier';
 import { USD_TO_MAD_RATE } from '../lib/firebase';
+import { UserAvatar } from './UserAvatar';
 
 interface ProductSheetProps {
   reel: ReelPost | null;
@@ -144,11 +145,14 @@ export function ProductSheet({
           {/* Creator + Promo Row */}
           <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-y border-white/10">
             <div className="flex items-center gap-2.5">
-              <img
-                src={reel.authorAvatar || reel.productImage}
-                alt={reel.authorName}
-                referrerPolicy="no-referrer"
-                className="w-9 h-9 rounded-full object-cover border border-white/10"
+              <UserAvatar
+                src={reel.authorAvatar}
+                name={reel.authorName}
+                username={reel.authorUsername}
+                allowLegacyDefault={Boolean(reel.isShowcase)}
+                className="w-9 h-9"
+                textClassName="text-xs"
+                iconClassName="w-4 h-4"
               />
               <div>
                 <p className="text-xs font-semibold text-white">{reel.authorName}</p>

@@ -13,9 +13,10 @@ import {
   Link2,
   Hash,
   Star,
+  Play,
 } from 'lucide-react';
 import { StickerArrow } from './StickerArrow';
-import type { Language, PriceVoteOption, ReelPost, UserProfile } from '../types';
+import type { Language, LegalDocType, PriceVoteOption, ReelPost, UserProfile } from '../types';
 import { findCountryByCode, getCountryByCode } from '../lib/countries';
 import { formatReelLocation } from '../data/locations';
 import {
@@ -33,6 +34,11 @@ import {
   isBannerActive,
   isReelOwner,
 } from '../lib/reelStatus';
+import {
+  getReelCoverUrl,
+  getYouTubeThumbnailFromReel,
+  isLegacyDefaultReelCover,
+} from '../lib/videoUrl';
 
 interface OfferDetailsSheetProps {
   reel: ReelPost | null;
@@ -48,6 +54,7 @@ interface OfferDetailsSheetProps {
   onCopyDealCode?: (code: string) => void;
   onCopyDealLink?: (url: string) => void;
   onOpenShopProduct?: (reel: ReelPost) => void;
+  onOpenLegal?: (doc: LegalDocType) => void;
 }
 
 export function OfferDetailsSheet({
@@ -64,10 +71,12 @@ export function OfferDetailsSheet({
   onCopyDealCode,
   onCopyDealLink,
   onOpenShopProduct,
+  onOpenLegal,
 }: OfferDetailsSheetProps) {
   const [copiedDealCode, setCopiedDealCode] = useState(false);
   const [copiedDealLink, setCopiedDealLink] = useState(false);
   const [clicksPopoverOpen, setClicksPopoverOpen] = useState(false);
+  const [imageCandidateIdx, setImageCandidateIdx] = useState(0);
   const [popoverCoords, setPopoverCoords] = useState<{ bottom: number; left: number; width: number }>({
     bottom: 0,
     left: 12,
@@ -92,6 +101,7 @@ export function OfferDetailsSheet({
     setCopiedDealCode(false);
     setCopiedDealLink(false);
     setClicksPopoverOpen(false);
+    setImageCandidateIdx(0);
   }, [reel?.id]);
 
   useEffect(() => {
@@ -271,14 +281,43 @@ export function OfferDetailsSheet({
 
         {/* Body (fits completely on mobile; overflow-y-auto remains as fallback for ultra-short viewports) */}
         <div ref={sheetBodyRef} className="overflow-y-auto px-3.5 py-2 space-y-2 flex-1">
-          {/* Image + Title + Description */}
+          {/* Image + Title + Description (unified with bottom promo banner source) */}
           <div className="flex items-start gap-2.5">
-            <img
-              src={reel.productImage || reel.posterUrl}
-              alt={reel.productTitle}
-              referrerPolicy="no-referrer"
-              className="w-16 h-16 rounded-xl object-cover border border-white/10 shrink-0 bg-zinc-950"
-            />
+            {(() => {
+              const rawCandidates = [
+                getReelCoverUrl(reel),
+                (reel.posterUrl || '').trim(),
+                getYouTubeThumbnailFromReel(reel),
+                (reel.productImage || '').trim(),
+              ];
+              const candidates: string[] = [];
+              for (const url of rawCandidates) {
+                if (!url) continue;
+                if (!reel.isShowcase && isLegacyDefaultReelCover(url)) continue;
+                if (!candidates.includes(url)) candidates.push(url);
+              }
+              const activeSrc = candidates[imageCandidateIdx] || '';
+              if (!activeSrc) {
+                return (
+                  <div className="w-16 h-16 rounded-xl border border-white/10 shrink-0 bg-zinc-900 flex items-center justify-center text-zinc-400">
+                    <Play className="w-6 h-6" />
+                  </div>
+                );
+              }
+              return (
+                <img
+                  src={activeSrc}
+                  alt={reel.productTitle || (lang === 'ar' ? 'عرض موثّق' : 'Verified Offer')}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setImageCandidateIdx((prev) =>
+                      prev < candidates.length ? prev + 1 : prev
+                    )
+                  }
+                  className="w-16 h-16 rounded-xl object-cover border border-white/10 shrink-0 bg-zinc-950"
+                />
+              );
+            })()}
             <div className="min-w-0 flex-1 space-y-1 text-start">
               <h2 className="text-sm font-bold text-white leading-tight line-clamp-2">
                 {reel.productTitle || (lang === 'ar' ? 'عرض موثّق' : 'Verified Offer')}
@@ -636,6 +675,21 @@ export function OfferDetailsSheet({
               </button>
             )}
           </div>
+
+          <p className="text-[10.5px] leading-tight text-zinc-400 text-center">
+            {lang === 'ar'
+              ? 'رابط عمولة: قد نحصل على عمولة عند الشراء.'
+              : 'Affiliate link: we may earn a commission.'}{' '}
+            {onOpenLegal && (
+              <button
+                type="button"
+                onClick={() => onOpenLegal('earning_terms')}
+                className="text-zinc-300 hover:text-white underline underline-offset-2 decoration-zinc-500 transition-colors"
+              >
+                {lang === 'ar' ? 'شروط الربح والسياسات' : 'Earning Terms & Policies'}
+              </button>
+            )}
+          </p>
         </div>
       </div>
 

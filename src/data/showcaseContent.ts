@@ -238,53 +238,117 @@ Views accrue at $1.00 per 1,000 real views. When ready, request a payout via Mor
   },
 ];
 
+export interface LegalSection {
+  id: 'affiliate' | 'earnings' | 'content' | 'escrow';
+  titleAr: string;
+  titleEn: string;
+  bodyAr: string;
+  bodyEn: string;
+}
+
 export const LEGAL_DOCS: Record<
   LegalDocType,
-  { titleAr: string; titleEn: string; updatedAt: string; bodyAr: string[]; bodyEn: string[] }
+  {
+    titleAr: string;
+    titleEn: string;
+    updatedAt: string;
+    bodyAr: string[];
+    bodyEn: string[];
+    sections?: LegalSection[];
+  }
 > = {
   privacy: {
     titleAr: 'سياسة الخصوصية',
     titleEn: 'Privacy Policy',
     updatedAt: '2026-12-01',
     bodyAr: [
-      'نحترم خصوصية جميع زوار وصنّاع المحتوى في تطبيق همزات وصفقات. عند تسجيل الدخول عبر Google، نجمع فقط الاسم، البريد الإلكتروني، وصورة الملف الشخصي لإنشاء حسابك وإدارة منشوراتك ومحفظتك.',
+      'نحترم خصوصية جميع زوار وصنّاع المحتوى في تطبيق همزات وصفقات. عند تسجيل الدخول، نستخدم فقط الاسم واسم المستخدم وصورة الملف الشخصي الاختيارية لإدارة حسابك ومنشوراتك ومحفظتك.',
       'تُرفع الفيديوهات والصور عبر خدمة Cloudinary الآمنة، وتُحفظ بيانات المنشورات والتعليقات وطلبات السحب في قاعدة بيانات Firebase Firestore.',
       'لا نبيع بياناتك الشخصية لأي طرف ثالث. يمكنك تعديل بيانات ملفك الشخصي أو التواصل مع الإدارة عبر المحادثة الداخلية في أي وقت لطلب حذف حسابك أو بياناتك.',
     ],
     bodyEn: [
-      'We respect the privacy of every viewer and creator on HotDeals. When you sign in with Google, we only collect your display name, email address, and profile avatar to manage your account, reels, and earnings wallet.',
+      'We respect the privacy of every viewer and creator on HotDeals. When you sign in, we only use your display name, username, and optional avatar to manage your account, reels, and earnings wallet.',
       'Uploaded videos and images are stored via Cloudinary, and post metadata, comments, and payout requests are stored in Firebase Firestore.',
       'We never sell your personal information to third parties. You may edit your profile at any time or contact the admin team via in-app support chat to request account removal.',
+    ],
+  },
+  earning_terms: {
+    titleAr: 'شروط الربح والسياسات',
+    titleEn: 'Earning Terms & Policies',
+    updatedAt: '2026-12-25',
+    bodyAr: [
+      'تحكم هذه السياسات كيفية احتساب الأرباح والنقرات، وإفصاحات روابط التسويق بالعمولة، ومعايير المحتوى والوساطة في منصة همزات وصفقات / HotDeals.',
+    ],
+    bodyEn: [
+      'These policies govern how earnings and clicks are calculated, affiliate disclosures, content and link standards, and escrow liability boundaries on HotDeals.',
+    ],
+    sections: [
+      {
+        id: 'affiliate',
+        titleAr: '1. إفصاح روابط العمولة (Affiliate Disclosure)',
+        titleEn: '1. Affiliate Disclosure',
+        bodyAr:
+          'قد تحتوي بعض العروض والفيديوهات ومقالات SEO على روابط تسويق بالعمولة أو متاجر خارجية (مثل AliExpress أو عروض CPAGrip). قد تحصل المنصة أو صانع المحتوى على عمولة دون أي تكلفة إضافية عليك. جميع المنتجات والأسعار وسياسات الشحن والإرجاع تخضع للمتجر الخارجي وحده.',
+        bodyEn:
+          'Some deals, videos, and SEO posts may include affiliate or external merchant links (such as AliExpress or CPAGrip). The platform or creator may earn a commission at no extra cost to you. Product availability, pricing, shipping, and returns are strictly governed by the third-party merchant.',
+      },
+      {
+        id: 'earnings',
+        titleAr: '2. قواعد الأرباح والنقرات (Earning & Clicks Rules)',
+        titleEn: '2. Earning & Clicks Rules',
+        bodyAr:
+          'جميع عدّادات المشاهدات والنقرات ورصيد المحفظة هي أرقام تقديرية تخضع للمراجعة والتحقق اليدوي قبل صرف أي مبلغ. يُمنع منعاً باتاً استخدام البوتات أو النقرات الوهمية أو تبادل النقرات أو أي تلاعب بالزيارات، وتحتفظ الإدارة بحق خصم الرصيد غير الشرعي أو رفض طلب السحب أو إيقاف الحساب.',
+        bodyEn:
+          'All view counts, click counters, and wallet balances are estimates subject to manual verification before any payout is released. Bots, fake clicks, click-swapping, and traffic manipulation are strictly prohibited; the administration reserves the right to deduct invalid earnings, reject withdrawals, or suspend accounts.',
+      },
+      {
+        id: 'content',
+        titleAr: '3. سياسة المحتوى والروابط (Content & Link Policy)',
+        titleEn: '3. Content & Link Policy',
+        bodyAr:
+          'يُحظر نشر الروابط الضارة أو التصيد الاحتيالي أو العروض المضللة أو الأكواد المنتهية عمداً أو المواد التي تنتهك حقوق الملكية الفكرية أو العلامات التجارية. يتحمل الناشر كامل المسؤولية عن محتواه، ويحق للإدارة حذف أو إخفاء أي منشور مخالف دون إشعار مسبق.',
+        bodyEn:
+          'Malicious links, phishing URLs, misleading offers, intentionally false codes, and copyright- or trademark-infringing media are strictly prohibited. Publishers bear full responsibility for their content, and the administration may hide or remove violating posts without prior notice.',
+      },
+      {
+        id: 'escrow',
+        titleAr: '4. الوساطة وحدود المسؤولية (Escrow & Liability)',
+        titleEn: '4. Escrow & Liability',
+        bodyAr:
+          'في معاملات الوساطة (Escrow)، يقتصر دور المنصة والإدارة على التنسيق التقني ومراجعة الأدلة المقدمة داخل الدردشة الرسمية. لا تتحمل المنصة مسؤولية الخسائر الناتجة عن أي تواصل أو تحويل مالي يتم خارج قنوات المنصة المعتمدة أو عن جودة المنتجات لدى البائعين الخارجيين.',
+        bodyEn:
+          'In Escrow transactions, the platform and administration act solely as a technical facilitator reviewing evidence shared inside the official chat. The platform is not liable for losses arising from off-platform payments or communication, nor for third-party seller product quality or fulfillment.',
+      },
     ],
   },
   terms: {
     titleAr: 'شروط الاستخدام',
     titleEn: 'Terms of Use',
-    updatedAt: '2026-12-01',
+    updatedAt: '2026-12-25',
     bodyAr: [
       'يُسمح للزوار بتصفح الريلز ومقالات SEO بحرية. ويتحمل صانع المحتوى المسجل كامل المسؤولية القانونية عن الفيديوهات والروابط وأكواد الخصم التي ينشرها.',
-      'يُمنع منعاً باتاً نشر محتوى مضلل، روابط ضارة أو برمجيات خبيثة، محتوى ينتهك حقوق الملكية الفكرية، أو استخدام طرق غير شرعية لتضخيم المشاهدات أو النقرات.',
-      'يحق للمدير العام والمشرفين إخفاء أو حذف أي منشور مخالف أو تعليق الحسابات التي تسيء استخدام نظام الـ 25 نقرة مجانية أو محفظة الأرباح.',
+      'تُعد عدّادات المشاهدات والنقرات ورصيد المحفظة تقديرية وخاضعة للتحقق اليدوي، ويُمنع تماماً التلاعب أو النقرات الوهمية أو البوتات.',
+      'يُمنع منعاً باتاً نشر محتوى مضلل، روابط ضارة أو برمجيات خبيثة، أو محتوى ينتهك حقوق الملكية الفكرية. يحق للمدير العام والمشرفين حذف أي منشور مخالف أو تعليق الحسابات المسيئة.',
     ],
     bodyEn: [
       'Guests may freely browse reels and SEO guides. Registered creators are solely responsible for the videos, external links, and promo codes they publish.',
-      'Misleading offers, malicious links, copyright-infringing media, and artificial inflation of views or clicks are strictly prohibited.',
-      'The Super Admin and appointed moderators reserve the right to hide or remove violating content and suspend accounts abusing the 25 free clicks or earnings system.',
+      'View counts, click counters, and wallet balances are estimates subject to verification; fake clicks, bots, and traffic manipulation are strictly forbidden.',
+      'Misleading offers, malicious links, and copyright-infringing media are prohibited. Admins may remove violating content and suspend abusive accounts.',
     ],
   },
   disclaimer: {
     titleAr: 'إخلاء المسؤولية',
     titleEn: 'Disclaimer',
-    updatedAt: '2026-12-01',
+    updatedAt: '2026-12-25',
     bodyAr: [
       'تعمل منصة همزات وصفقات كمنصة عرض ووسيط تقني يربط بين صنّاع المحتوى والمشاهدين. نظام التوثيق التلقائي يصنف الروابط بناءً على النطاقات المعروفة وتشفير HTTPS، لكنه لا يضمن سياسات أو جودة المنتجات لدى المتاجر الخارجية.',
       'بعض الروابط المنشورة قد تكون روابط تسويق بالعمولة (Affiliate) أو عروض CPAGrip، ويجب على المستخدم مراجعة شروط الموقع الخارجي قبل إتمام أي عملية شراء أو مشاركة بيانات حساسة.',
-      'أرقام الأرباح التقديرية داخل المحفظة ($1 لكل 1000 مشاهدة) تخضع للمراجعة اليدوية من قبل الإدارة للتأكد من صحة الزيارات قبل الموافقة على السحب.',
+      'أرقام الأرباح التقديرية داخل المحفظة ($1 لكل 1000 مشاهدة) تخضع للمراجعة اليدوية للتأكد من صحة الزيارات، كما لا تتحمل المنصة مسؤولية أي معاملات تتم خارج دردشة الوساطة الرسمية.',
     ],
     bodyEn: [
       'HotDeals acts as a discovery platform connecting creators and viewers. Automatic link verification classifies domains and HTTPS status, but does not guarantee third-party merchant fulfillment or product quality.',
       'Certain published links may be affiliate or CPAGrip promotional offers. Always review external site terms before purchasing or submitting sensitive information.',
-      'Wallet earnings estimates ($1 per 1,000 views) are reviewed by the administration to confirm authentic traffic before payout approval.',
+      'Wallet earnings estimates ($1 per 1,000 views) are reviewed manually to verify authentic traffic, and the platform is not liable for transactions conducted outside official Escrow chat.',
     ],
   },
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   Clock,
@@ -7,6 +7,7 @@ import {
   Plus,
   X,
   Trash2,
+  Edit3,
   Globe,
   MapPin,
   ChevronDown,
@@ -25,6 +26,13 @@ import {
   getNeighborhoodsByCity,
 } from '../data/locations';
 import { getDomainName, getPlatformName, sanitizeExternalUrl } from '../lib/linkVerifier';
+import {
+  extractCoverFromLink,
+  getSafeSeoCoverUrl,
+  isLegacyDefaultSeoCover,
+  resolveSeoCover,
+} from '../lib/seoCover';
+import { SeoCoverField } from './SeoCoverField';
 
 interface SeoGuidesViewProps {
   guides: SeoGuide[];
@@ -33,7 +41,7 @@ interface SeoGuidesViewProps {
   canManageGuides: boolean;
   onOpenLegal: (doc: LegalDocType) => void;
   onGuideViewDelta: (guideId: string) => void;
-  onGuidesChanged: (guide: SeoGuide, action: 'add' | 'delete') => void;
+  onGuidesChanged: (guide: SeoGuide, action: 'add' | 'update' | 'delete') => void;
   onRequireAuth?: () => void;
   onToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -54,10 +62,17 @@ export function SeoGuidesView({
   const [composerOpen, setComposerOpen] = useState(false);
   const [failedFavicons, setFailedFavicons] = useState<Record<string, boolean>>({});
 
-  // Composer form
+  // Composer / Editor form
+  const [editingGuide, setEditingGuide] = useState<SeoGuide | null>(null);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [tagLabel, setTagLabel] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [manualImage, setManualImage] = useState('');
+  const [linkImage, setLinkImage] = useState('');
+  const [extractingLinkImage, setExtractingLinkImage] = useState(false);
+  const [linkExtractFailed, setLinkExtractFailed] = useState(false);
+  const lastExtractedLinkRef = useRef('');
   const [country, setCountry] = useState('GLOBAL');
   const [city, setCity] = useState('ALL');
   const [area, setArea] = useState('ALL');
@@ -123,11 +138,103 @@ export function SeoGuidesView({
     }
   }, [selectedGuide, lang, t.seoSubtitle]);
 
+  // Auto-extract cover image when Link changes inside the open composer
+  useEffect(() => {
+    if (!composerOpen) return;
+    const trimmed = linkUrl.trim();
+    if (!trimmed) {
+      if (lastExtractedLinkRef.current) {
+        setLinkImage('');
+      }
+      lastExtractedLinkRef.current = '';
+      setExtractingLinkImage(false);
+      setLinkExtractFailed(false);
+      return;
+    }
+    if (trimmed === lastExtractedLinkRef.current) return;
+    const safe = sanitizeExternalUrl(trimmed);
+    if (!safe) {
+      setExtractingLinkImage(false);
+      setLinkExtractFailed(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      lastExtractedLinkRef.current = trimmed;
+      setExtractingLinkImage(true);
+      setLinkExtractFailed(false);
+      try {
+        const result = await extractCoverFromLink(safe, controller.signal);
+        if (!controller.signal.aborted) {
+          setLinkImage(result.url || '');
+          setLinkExtractFailed(result.failed);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setExtractingLinkImage(false);
+        }
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [composerOpen, linkUrl]);
+
   const handleOpenComposer = () => {
     if (!user && onRequireAuth) {
       onRequireAuth();
       return;
     }
+    setEditingGuide(null);
+    setTitle('');
+    setBody('');
+    setTagLabel('');
+    setLinkUrl('');
+    setManualImage('');
+    setLinkImage('');
+    setExtractingLinkImage(false);
+    setLinkExtractFailed(false);
+    lastExtractedLinkRef.current = '';
+    setCountry('GLOBAL');
+    setCity('ALL');
+    setArea('ALL');
+    setFormError('');
+    setComposerOpen(true);
+  };
+
+  const handleOpenEditGuide = (guide: SeoGuide) => {
+    if (!user && onRequireAuth) {
+      onRequireAuth();
+      return;
+    }
+    setEditingGuide(guide);
+    setTitle(getGuideTitle(guide));
+    setBody(getGuideBody(guide));
+    setTagLabel((lang === 'ar' ? guide.categoryAr : guide.categoryEn) || '');
+    const existingLink = guide.linkUrl || '';
+    setLinkUrl(existingLink);
+    lastExtractedLinkRef.current = existingLink.trim();
+    setExtractingLinkImage(false);
+    setLinkExtractFailed(false);
+    const existingCover = getSafeSeoCoverUrl(guide) || '';
+    if (guide.coverImageSource === 'link') {
+      setManualImage('');
+      setLinkImage(existingCover);
+    } else if (
+      guide.coverImageSource === 'manual' ||
+      (existingCover && !isLegacyDefaultSeoCover(existingCover))
+    ) {
+      setManualImage(existingCover);
+      setLinkImage('');
+    } else {
+      setManualImage('');
+      setLinkImage('');
+    }
+    setCountry(guide.country || 'GLOBAL');
+    setCity(guide.city || 'ALL');
+    setArea(guide.area || 'ALL');
     setFormError('');
     setComposerOpen(true);
   };
@@ -179,52 +286,113 @@ export function SeoGuidesView({
     const cleanArea =
       country !== 'GLOBAL' && city !== 'ALL' && area !== 'ALL' ? area : '';
 
+    const { coverImage, coverImageSource } = resolveSeoCover(manualImage, linkImage);
+    const cleanTag = tagLabel.trim();
+    const categoryAr = cleanTag || (lang === 'ar' ? 'شرح' : 'Guide');
+    const categoryEn = cleanTag || 'Guide';
+    const slug =
+      cleanTitle
+        .toLowerCase()
+        .replace(/[^\w\s-]/g, '')
+        .trim()
+        .replace(/\s+/g, '-') || `guide-${now}`;
+    const readTimeMinutes = Math.max(1, Math.round(cleanBody.split(/\s+/).length / 160));
+
     setSaving(true);
     try {
-      const payload: Omit<SeoGuide, 'id'> = {
-        slug:
-          cleanTitle
-            .toLowerCase()
-            .replace(/[^\w\s-]/g, '')
-            .trim()
-            .replace(/\s+/g, '-') || `guide-${now}`,
-        title: cleanTitle,
-        body: cleanBody,
-        linkUrl: safeLink,
-        country,
-        city: cleanCity,
-        area: cleanArea,
-        authorId: user?.uid || '',
-        authorName: user?.displayName || user?.username || t.brand,
-        createdAt: now,
-        titleAr: cleanTitle,
-        titleEn: cleanTitle,
-        metaDescriptionAr: cleanBody.slice(0, 155),
-        metaDescriptionEn: cleanBody.slice(0, 155),
-        excerptAr: cleanBody.slice(0, 140),
-        excerptEn: cleanBody.slice(0, 140),
-        contentAr: cleanBody,
-        contentEn: cleanBody,
-        categoryAr: lang === 'ar' ? 'شرح' : 'Guide',
-        categoryEn: 'Guide',
-        coverImage: '/src/assets/images/seo_guide_creator_1797651174331.jpg',
-        readTimeMinutes: Math.max(1, Math.round(cleanBody.split(/\s+/).length / 160)),
-        viewsCount: 1,
-        publishedAt: now,
-      };
-      const ref = await addDoc(collection(db, 'seoGuides'), payload);
-      onGuidesChanged({ id: ref.id, ...payload }, 'add');
-      setComposerOpen(false);
-      setTitle('');
-      setBody('');
-      setLinkUrl('');
-      setCountry('GLOBAL');
-      setCity('ALL');
-      setArea('ALL');
-      onToast(lang === 'ar' ? 'تم نشر الشرح بنجاح' : 'Guide published');
+      if (editingGuide) {
+        const updates: Partial<SeoGuide> = {
+          slug: editingGuide.slug || slug,
+          title: cleanTitle,
+          body: cleanBody,
+          linkUrl: safeLink,
+          country,
+          city: cleanCity,
+          area: cleanArea,
+          titleAr: cleanTitle,
+          titleEn: cleanTitle,
+          metaDescriptionAr: cleanBody.slice(0, 155),
+          metaDescriptionEn: cleanBody.slice(0, 155),
+          excerptAr: cleanBody.slice(0, 140),
+          excerptEn: cleanBody.slice(0, 140),
+          contentAr: cleanBody,
+          contentEn: cleanBody,
+          categoryAr,
+          categoryEn,
+          coverImage,
+          coverImageSource,
+          readTimeMinutes,
+        };
+        await updateDoc(doc(db, 'seoGuides', editingGuide.id), updates);
+        const updatedGuide: SeoGuide = { ...editingGuide, ...updates };
+        onGuidesChanged(updatedGuide, 'update');
+        if (selectedGuide?.id === editingGuide.id) {
+          setSelectedGuide(updatedGuide);
+        }
+        setComposerOpen(false);
+        setEditingGuide(null);
+        setLinkExtractFailed(false);
+        onToast(lang === 'ar' ? 'تم حفظ التعديلات بنجاح' : 'Changes saved');
+      } else {
+        const payload: Omit<SeoGuide, 'id'> = {
+          slug,
+          title: cleanTitle,
+          body: cleanBody,
+          linkUrl: safeLink,
+          country,
+          city: cleanCity,
+          area: cleanArea,
+          authorId: user?.uid || '',
+          authorName: user?.displayName || user?.username || t.brand,
+          createdAt: now,
+          titleAr: cleanTitle,
+          titleEn: cleanTitle,
+          metaDescriptionAr: cleanBody.slice(0, 155),
+          metaDescriptionEn: cleanBody.slice(0, 155),
+          excerptAr: cleanBody.slice(0, 140),
+          excerptEn: cleanBody.slice(0, 140),
+          contentAr: cleanBody,
+          contentEn: cleanBody,
+          categoryAr,
+          categoryEn,
+          coverImage,
+          coverImageSource,
+          readTimeMinutes,
+          viewsCount: 1,
+          publishedAt: now,
+        };
+        const ref = await addDoc(collection(db, 'seoGuides'), payload);
+        onGuidesChanged({ id: ref.id, ...payload }, 'add');
+        setComposerOpen(false);
+        setTitle('');
+        setBody('');
+        setTagLabel('');
+        setLinkUrl('');
+        setManualImage('');
+        setLinkImage('');
+        setLinkExtractFailed(false);
+        lastExtractedLinkRef.current = '';
+        setCountry('GLOBAL');
+        setCity('ALL');
+        setArea('ALL');
+        onToast(lang === 'ar' ? 'تم نشر الشرح بنجاح' : 'Guide published');
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'seoGuides');
-      onToast(lang === 'ar' ? 'تعذر حفظ الشرح' : 'Could not publish guide', 'error');
+      handleFirestoreError(
+        err,
+        editingGuide ? OperationType.UPDATE : OperationType.CREATE,
+        editingGuide ? `seoGuides/${editingGuide.id}` : 'seoGuides'
+      );
+      onToast(
+        editingGuide
+          ? lang === 'ar'
+            ? 'تعذر حفظ التعديلات'
+            : 'Could not save changes'
+          : lang === 'ar'
+          ? 'تعذر حفظ الشرح'
+          : 'Could not publish guide',
+        'error'
+      );
     } finally {
       setSaving(false);
     }
@@ -321,23 +489,39 @@ export function SeoGuidesView({
       <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
         {selectedGuide ? (
           <article className="space-y-6 animate-fade-in">
-            <button
-              type="button"
-              onClick={() => setSelectedGuide(null)}
-              className="inline-flex items-center gap-2 text-sm text-zinc-400 hover:text-white transition-colors"
-            >
-              <BackIcon className="w-4 h-4" />
-              <span>{t.backToGuides}</span>
-            </button>
-
-            <div className="rounded-2xl overflow-hidden aspect-[16/9] max-h-[380px] bg-zinc-900/70 border border-white/10">
-              <img
-                src={selectedGuide.coverImage}
-                alt={getGuideTitle(selectedGuide)}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedGuide(null)}
+                className="inline-flex items-center gap-2 text-sm text-zinc-400 hover:text-white transition-colors"
+              >
+                <BackIcon className="w-4 h-4" />
+                <span>{t.backToGuides}</span>
+              </button>
+              {!selectedGuide.isShowcase &&
+                (canManageGuides ||
+                  (user && selectedGuide.authorId && selectedGuide.authorId === user.uid)) && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditGuide(selectedGuide)}
+                    className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'ar' ? 'تعديل' : 'Edit'}</span>
+                  </button>
+                )}
             </div>
+
+            {getSafeSeoCoverUrl(selectedGuide) && (
+              <div className="rounded-2xl overflow-hidden aspect-[16/9] max-h-[380px] bg-zinc-900/70 border border-white/10">
+                <img
+                  src={getSafeSeoCoverUrl(selectedGuide)!}
+                  alt={getGuideTitle(selectedGuide)}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
 
             <div className="space-y-3 max-w-3xl">
               <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
@@ -416,18 +600,20 @@ export function SeoGuidesView({
                     key={guide.id}
                     className="group bg-zinc-900/70 backdrop-blur-sm border border-white/10 rounded-2xl overflow-hidden flex flex-col"
                   >
-                    <button
-                      type="button"
-                      onClick={() => handleOpenGuide(guide)}
-                      className="aspect-[16/10] overflow-hidden bg-zinc-950 text-start"
-                    >
-                      <img
-                        src={guide.coverImage}
-                        alt={getGuideTitle(guide)}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </button>
+                    {getSafeSeoCoverUrl(guide) && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenGuide(guide)}
+                        className="aspect-[16/10] overflow-hidden bg-zinc-950 text-start"
+                      >
+                        <img
+                          src={getSafeSeoCoverUrl(guide)!}
+                          alt={getGuideTitle(guide)}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </button>
+                    )}
                     <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5">
                       <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
@@ -463,14 +649,26 @@ export function SeoGuidesView({
                           {t.readGuide}
                         </button>
                         {canDelete && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteGuide(guide)}
-                            aria-label={t.deleteReel}
-                            className="p-2 rounded-xl text-zinc-400 hover:text-rose-400 hover:bg-white/[0.06] transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditGuide(guide)}
+                              aria-label={lang === 'ar' ? 'تعديل المقال' : 'Edit guide'}
+                              title={lang === 'ar' ? 'تعديل' : 'Edit'}
+                              className="p-2 rounded-xl text-zinc-400 hover:text-sky-300 hover:bg-white/[0.06] transition-colors"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteGuide(guide)}
+                              aria-label={t.deleteReel}
+                              title={t.deleteReel}
+                              className="p-2 rounded-xl text-zinc-400 hover:text-rose-400 hover:bg-white/[0.06] transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -522,11 +720,20 @@ export function SeoGuidesView({
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h3 className="text-base font-semibold text-white">
-                {lang === 'ar' ? 'نشر شرح جديد' : 'Publish New Guide'}
+                {editingGuide
+                  ? lang === 'ar'
+                    ? 'تعديل المقال'
+                    : 'Edit Guide'
+                  : lang === 'ar'
+                  ? 'نشر شرح جديد'
+                  : 'Publish New Guide'}
               </h3>
               <button
                 type="button"
-                onClick={() => setComposerOpen(false)}
+                onClick={() => {
+                  setComposerOpen(false);
+                  setEditingGuide(null);
+                }}
                 aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
                 className="p-2 rounded-xl hover:bg-white/[0.08] text-zinc-300 transition-colors"
               >
@@ -567,6 +774,21 @@ export function SeoGuidesView({
                       : 'Write your guide here (use ## for subheadings)...'
                   }
                   className="w-full bg-white/[0.04] border border-white/10 rounded-xl p-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 resize-none transition-colors"
+                />
+              </div>
+
+              {/* Tag / Category */}
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-400">
+                  {lang === 'ar' ? 'الوسم / التصنيف (اختياري)' : 'Tag / Category (optional)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={tagLabel}
+                  onChange={(e) => setTagLabel(e.target.value)}
+                  placeholder={lang === 'ar' ? 'مثال: عروض، دليل...' : 'e.g. Deals, Guide...'}
+                  className="w-full min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
                 />
               </div>
 
@@ -678,6 +900,18 @@ export function SeoGuidesView({
                 )}
               </div>
 
+              {/* Single Cover Image (Manual upload/URL > Auto Link > None) */}
+              <SeoCoverField
+                lang={lang}
+                manualImage={manualImage}
+                linkImage={linkImage}
+                extracting={extractingLinkImage}
+                extractFailed={linkExtractFailed}
+                onManualImageChange={setManualImage}
+                onLinkImageChange={setLinkImage}
+                onToast={onToast}
+              />
+
               {formError && (
                 <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
                   {formError}
@@ -687,7 +921,10 @@ export function SeoGuidesView({
               <div className="flex gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setComposerOpen(false)}
+                  onClick={() => {
+                    setComposerOpen(false);
+                    setEditingGuide(null);
+                  }}
                   className="flex-1 min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-sm font-medium text-zinc-100 transition-colors"
                 >
                   {t.cancel}
@@ -697,7 +934,15 @@ export function SeoGuidesView({
                   disabled={saving}
                   className="flex-1 min-h-[42px] rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 disabled:opacity-50 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all"
                 >
-                  {saving ? t.loading : t.publishBtn}
+                  {saving
+                    ? lang === 'ar'
+                      ? 'جارٍ الحفظ...'
+                      : 'Saving...'
+                    : editingGuide
+                    ? lang === 'ar'
+                      ? 'حفظ التعديلات'
+                      : 'Save Changes'
+                    : t.publishBtn}
                 </button>
               </div>
             </form>

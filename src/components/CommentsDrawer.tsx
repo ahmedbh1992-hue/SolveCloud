@@ -14,6 +14,7 @@ import {
 import type { Language, ReelComment, ReelPost, UserProfile } from '../types';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { getTranslations } from '../lib/i18n';
+import { UserAvatar } from './UserAvatar';
 
 interface CommentsDrawerProps {
   reel: ReelPost | null;
@@ -145,11 +146,12 @@ export function CommentsDrawer({
           ) : (
             comments.map((comment) => (
               <div key={comment.id} className="flex items-start gap-3">
-                <img
-                  src={comment.authorAvatar || '/src/assets/images/reel_tech_headphones_1797651175739.jpg'}
-                  alt={comment.authorName}
-                  referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0"
+                <UserAvatar
+                  src={comment.authorAvatar}
+                  name={comment.authorName}
+                  className="w-8 h-8"
+                  textClassName="text-xs"
+                  iconClassName="w-3.5 h-3.5"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 text-xs">

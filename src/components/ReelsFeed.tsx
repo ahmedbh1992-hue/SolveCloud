@@ -36,7 +36,12 @@ import {
   isReelOwner,
   isReelPaused,
 } from '../lib/reelStatus';
-import { buildYouTubeIframeSrc, getReelMediaInfo } from '../lib/videoUrl';
+import {
+  buildYouTubeIframeSrc,
+  getReelCoverUrl,
+  getReelMediaInfo,
+  isLegacyDefaultReelCover,
+} from '../lib/videoUrl';
 
 interface ReelsFeedProps {
   reels: ReelPost[];
@@ -507,7 +512,7 @@ export function ReelsFeed({
         const isYouTubeEmbed =
           (mediaInfo.mediaType === 'youtube' || mediaInfo.mediaType === 'shorts') &&
           Boolean(mediaInfo.embedUrl);
-        const fallbackPoster = reel.posterUrl || reel.productImage || mediaInfo.thumbnailUrl || '';
+        const fallbackPoster = getReelCoverUrl(reel) || '';
 
         const safeVideoUrl = sanitizeExternalUrl(reel.videoUrl || '');
         const initialYtMute = Object.prototype.hasOwnProperty.call(ytInitialMuteRef.current, reel.id)
@@ -530,12 +535,14 @@ export function ReelsFeed({
               aria-hidden="true"
               className="hidden lg:block absolute inset-0 overflow-hidden pointer-events-none"
             >
-              <img
-                src={reel.posterUrl || reel.productImage}
-                alt=""
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover scale-110 blur-3xl opacity-25"
-              />
+              {fallbackPoster && (
+                <img
+                  src={fallbackPoster}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover scale-110 blur-3xl opacity-25"
+                />
+              )}
               <div className="absolute inset-0 bg-[#09090b]/70" />
             </div>
 
@@ -747,7 +754,11 @@ export function ReelsFeed({
                         ? authorAvatars[reel.authorId]
                         : (reel.authorAvatar || '').trim();
                     const avatarSrc =
-                      rawAvatar && !failedAvatars[rawAvatar] ? rawAvatar : '';
+                      rawAvatar &&
+                      !failedAvatars[rawAvatar] &&
+                      (reel.isShowcase || !isLegacyDefaultReelCover(rawAvatar))
+                        ? rawAvatar
+                        : '';
                     const displayLabel = (reel.authorName || reel.authorUsername || '').trim();
                     const initialChar = displayLabel ? Array.from(displayLabel)[0].toUpperCase() : '';
 
@@ -1016,12 +1027,18 @@ export function ReelsFeed({
                     <div className="w-full flex items-center justify-between gap-1.5 sm:gap-2">
                     {/* Start group: Thumbnail -> Code (#105) -> Green Verified Badge + Full Platform Name */}
                     <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
-                      <img
-                        src={reel.productImage || reel.posterUrl}
-                        alt={reel.productTitle}
-                        referrerPolicy="no-referrer"
-                        className="w-7 h-7 rounded-lg object-cover border border-white/10 shrink-0 bg-zinc-950"
-                      />
+                      {fallbackPoster ? (
+                        <img
+                          src={fallbackPoster}
+                          alt={reel.productTitle}
+                          referrerPolicy="no-referrer"
+                          className="w-7 h-7 rounded-lg object-cover border border-white/10 shrink-0 bg-zinc-950"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded-lg border border-white/10 shrink-0 bg-zinc-900 flex items-center justify-center text-zinc-400">
+                          <Play className="w-3.5 h-3.5" />
+                        </div>
+                      )}
 
                       {formatDealCode(reel.dealCode) && (
                         <span

@@ -11,6 +11,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -782,13 +783,59 @@ export default function App() {
       setActiveTab('profile');
       return;
     }
-    if (creatorId === user.uid) return;
-    const isFollowing = user.followingIds?.includes(creatorId);
+    if (!creatorId || creatorId === user.uid) return;
+    const currentFollowing = Array.isArray(user.followingIds) ? user.followingIds : [];
+    const isFollowing = currentFollowing.includes(creatorId);
     const updated = isFollowing
-      ? user.followingIds.filter((id) => id !== creatorId)
-      : [...(user.followingIds || []), creatorId];
+      ? currentFollowing.filter((id) => id !== creatorId)
+      : [...currentFollowing, creatorId];
 
-    updateStoredUserProfile(user.uid, { followingIds: updated }, lang);
+    // Optimistically update React state + localStorage
+    setUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            followingIds: updated,
+            followingCount: updated.length,
+          }
+        : prev
+    );
+    updateStoredUserProfile(
+      user.uid,
+      { followingIds: updated, followingCount: updated.length },
+      lang
+    );
+
+    // Sync follower/following counts in Firestore
+    try {
+      await setDoc(
+        doc(db, 'users', user.uid),
+        {
+          followingIds: updated,
+          followingCount: updated.length,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+    }
+
+    if (!creatorId.startsWith('orphan_')) {
+      try {
+        await setDoc(
+          doc(db, 'users', creatorId),
+          {
+            followersCount: increment(isFollowing ? -1 : 1),
+            updatedAt: Date.now(),
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${creatorId}`);
+      }
+    }
+
     showToast(isFollowing ? (lang === 'ar' ? 'تم إلغاء المتابعة' : 'Unfollowed') : t.following);
   };
 
@@ -1195,6 +1242,8 @@ export default function App() {
                 setGuides((prev) =>
                   action === 'add'
                     ? [guide, ...prev.filter((g) => g.id !== guide.id && !g.isShowcase)]
+                    : action === 'update'
+                    ? prev.map((g) => (g.id === guide.id ? guide : g))
                     : prev.filter((g) => g.id !== guide.id)
                 );
               }}
@@ -1318,6 +1367,18 @@ export default function App() {
                 }
               }}
               onContactAdminActivation={handleContactAdminActivation}
+              onToggleFollow={handleToggleFollow}
+              guides={guides}
+              onGuideSaved={(guide, isEdit) => {
+                setGuides((prev) =>
+                  isEdit
+                    ? prev.map((g) => (g.id === guide.id ? guide : g))
+                    : [guide, ...prev.filter((g) => g.id !== guide.id && !g.isShowcase)]
+                );
+              }}
+              onDeleteGuide={(id) => {
+                setGuides((prev) => prev.filter((g) => g.id !== id));
+              }}
               onToast={showToast}
             />
           )}
@@ -1416,6 +1477,7 @@ export default function App() {
           onClose={() => setOfferSheetReelId(null)}
           onVisitOffer={handleVisitOffer}
           onContactAdminActivation={handleContactAdminActivation}
+          onOpenLegal={setLegalDoc}
           onRequestEscrow={async (reel) => {
             if (!user) {
               setOfferSheetReelId(null);

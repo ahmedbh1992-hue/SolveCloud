@@ -112,3 +112,57 @@ export function getReelMediaInfo(reel: {
   }
   return parseVideoUrl(reel.videoUrl);
 }
+
+const LEGACY_DEFAULT_HEADPHONES = 'reel_tech_headphones_1797651175739.jpg';
+
+export function isLegacyDefaultReelCover(url?: string): boolean {
+  return Boolean(url && url.includes(LEGACY_DEFAULT_HEADPHONES));
+}
+
+export function getYouTubeThumbnailFromReel(reel: {
+  videoUrl: string;
+  embedUrl?: string;
+}): string | null {
+  const parsed = parseVideoUrl(reel.videoUrl || '');
+  if (parsed.youtubeId) {
+    return `https://img.youtube.com/vi/${parsed.youtubeId}/hqdefault.jpg`;
+  }
+  if (reel.embedUrl) {
+    const match = reel.embedUrl.match(/\/embed\/([a-zA-Z0-9_-]{6,20})/);
+    if (match?.[1]) {
+      return `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a reel's cover image with strict priority:
+ * 1. Explicit non-default posterUrl (saved coverImage/thumbnail).
+ * 2. YouTube / Shorts thumbnail (https://img.youtube.com/vi/<ID>/hqdefault.jpg).
+ * 3. Explicit non-default productImage.
+ * 4. null (render neutral dark frame with video icon instead of headphones avatar).
+ */
+export function getReelCoverUrl(reel: {
+  posterUrl?: string;
+  productImage?: string;
+  videoUrl: string;
+  embedUrl?: string;
+  mediaType?: MediaType;
+  isShowcase?: boolean;
+}): string | null {
+  const poster = (reel.posterUrl || '').trim();
+  const productImg = (reel.productImage || '').trim();
+  const ytThumb = getYouTubeThumbnailFromReel(reel);
+
+  if (poster && (reel.isShowcase || !isLegacyDefaultReelCover(poster))) {
+    return poster;
+  }
+  if (ytThumb) {
+    return ytThumb;
+  }
+  if (productImg && (reel.isShowcase || !isLegacyDefaultReelCover(productImg))) {
+    return productImg;
+  }
+  return null;
+}

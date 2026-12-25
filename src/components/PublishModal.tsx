@@ -64,7 +64,11 @@ export function PublishModal({
   const t = getTranslations(lang);
   const [caption, setCaption] = useState(editingReel?.caption || '');
   const [videoUrl, setVideoUrl] = useState(editingReel?.videoUrl || '');
-  const [coverImageUrl, setCoverImageUrl] = useState(editingReel?.posterUrl || '');
+  const [coverImageUrl, setCoverImageUrl] = useState(
+    editingReel?.posterUrl && !editingReel.posterUrl.includes('reel_tech_headphones_1797651175739.jpg')
+      ? editingReel.posterUrl
+      : ''
+  );
   const [productImageUrl, setProductImageUrl] = useState(editingReel?.productImage || '');
   const productTitle = editingReel?.productTitle || '';
   const [productName, setProductName] = useState(editingReel?.productName || '');
@@ -330,9 +334,11 @@ export function PublishModal({
 
     const resolvedCoverUrl =
       coverImageUrl.trim() ||
-      parsedVideo.thumbnailUrl ||
+      (parsedVideo.youtubeId
+        ? `https://img.youtube.com/vi/${parsedVideo.youtubeId}/hqdefault.jpg`
+        : '') ||
       productImageUrl.trim() ||
-      '/src/assets/images/reel_tech_headphones_1797651175739.jpg';
+      '';
     const resolvedProductImageUrl = productImageUrl.trim() || resolvedCoverUrl;
 
     const cleanPriceText = priceText.trim().slice(0, 48);

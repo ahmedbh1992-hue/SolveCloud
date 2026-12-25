@@ -112,6 +112,10 @@ export function SettingsModal({
                   { id: 'privacy' as LegalDocType, label: t.legalPrivacy },
                   { id: 'terms' as LegalDocType, label: t.legalTerms },
                   { id: 'disclaimer' as LegalDocType, label: t.legalDisclaimer },
+                  {
+                    id: 'earning_terms' as LegalDocType,
+                    label: lang === 'ar' ? 'شروط الربح والسياسات' : 'Earning Terms',
+                  },
                 ] as const
               ).map((item) => (
                 <button

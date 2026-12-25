@@ -10,7 +10,6 @@ import {
 } from 'firebase/firestore';
 import type { Language, UserProfile } from '../types';
 import { db } from '../lib/firebase';
-import { detectDevice } from '../lib/device';
 import {
   OWNER_EMAIL,
   OWNER_UID,
@@ -114,7 +113,7 @@ export function isValidUsername(raw: string): boolean {
 }
 
 function stripSecrets(stored: StoredAuthUser): UserProfile {
-  const { passwordHash: _hash, passwordSalt: _salt, ...safe } = stored;
+  const { passwordHash: _hash, passwordSalt: _salt, deviceInfo: _deviceInfo, ...safe } = stored;
   return normalizeUserRole(safe);
 }
 
@@ -512,7 +511,6 @@ export async function recoverAccountWithCode(params: {
     savedReelIds: Array.isArray(baseUser?.savedReelIds) ? baseUser.savedReelIds : [],
     extraClickCredits: baseUser?.extraClickCredits || 0,
     totalWithdrawnUsd: baseUser?.totalWithdrawnUsd || 0,
-    deviceInfo: detectDevice(lang),
     lastLoginAt: now,
     createdAt: baseUser?.createdAt || now,
     updatedAt: now,
@@ -884,7 +882,6 @@ export async function registerUser(params: {
   }
 
   const now = Date.now();
-  const deviceInfo = detectDevice(lang);
   // Preserve existing public profile UID & metadata when linking a credential-less profile (e.g. @modi)
   const existingUser = remote.user;
   const uid =
@@ -910,7 +907,6 @@ export async function registerUser(params: {
     savedReelIds: Array.isArray(existingUser?.savedReelIds) ? existingUser.savedReelIds : [],
     extraClickCredits: existingUser?.extraClickCredits || 0,
     totalWithdrawnUsd: existingUser?.totalWithdrawnUsd || 0,
-    deviceInfo,
     lastLoginAt: now,
     createdAt: existingUser?.createdAt || now,
     updatedAt: now,
@@ -966,7 +962,6 @@ export async function loginUser(params: {
   // Dedicated Owner / Super Admin login: Admin1 (case-insensitive) / 271292
   if (username === OWNER_USERNAME && password === '271292') {
     const now = Date.now();
-    const deviceInfo = detectDevice(lang);
     const existingIdx = users.findIndex(
       (u) =>
         u.uid === OWNER_UID ||
@@ -998,7 +993,6 @@ export async function loginUser(params: {
       savedReelIds: existing?.savedReelIds || [],
       extraClickCredits: existing?.extraClickCredits || 0,
       totalWithdrawnUsd: existing?.totalWithdrawnUsd || 0,
-      deviceInfo,
       lastLoginAt: now,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
@@ -1149,7 +1143,6 @@ export async function loginUser(params: {
       savedReelIds: Array.isArray(targetUser?.savedReelIds) ? targetUser.savedReelIds : [],
       extraClickCredits: targetUser?.extraClickCredits || 0,
       totalWithdrawnUsd: targetUser?.totalWithdrawnUsd || 0,
-      deviceInfo: detectDevice(lang),
       lastLoginAt: now,
       createdAt: targetUser?.createdAt || now,
       updatedAt: now,
@@ -1247,9 +1240,9 @@ export async function loginUser(params: {
       typeof mergedRemote.totalWithdrawnUsd === 'number'
         ? mergedRemote.totalWithdrawnUsd
         : matched.totalWithdrawnUsd,
-    deviceInfo: detectDevice(lang),
     lastLoginAt: now,
   };
+  delete updated.deviceInfo;
   users[idx] = updated;
   writeUsers(users);
   writeSession({ uid: updated.uid, username: updated.username, signedInAt: now });
