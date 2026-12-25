@@ -40,6 +40,11 @@ import {
   formatReelLocation,
   matchesLocationFilter,
 } from './data/locations';
+import {
+  fetchViewerCountryCode,
+  inferCountryFromBrowser,
+  resolveSafeCountryCode,
+} from './lib/countries';
 import { getTranslations } from './lib/i18n';
 import { updateDocumentSeo } from './lib/seoHead';
 import {
@@ -62,6 +67,11 @@ import {
   isReelOwner,
   isReelPaused,
 } from './lib/reelStatus';
+import {
+  ensureReelsHaveDealCodes,
+  isDealCodeTaken,
+  normalizeDealCode,
+} from './lib/dealCode';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Toast, type ToastMessage } from './components/Toast';
 import { TopBar } from './components/TopBar';
@@ -173,11 +183,70 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('reels');
   const [locationFilter, setLocationFilter] = useState<LocationFilter>(DEFAULT_LOCATION_FILTER);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [lastSearchCode, setLastSearchCode] = useState<string | null>(null);
+  const [bioSearchPulse, setBioSearchPulse] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (
+        params.get('search') === '1' ||
+        params.get('search') === 'true' ||
+        params.get('bio') === '1' ||
+        params.get('bio') === 'true'
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [bioSearchHintVisible, setBioSearchHintVisible] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (
+        params.get('search') === '1' ||
+        params.get('search') === 'true' ||
+        params.get('bio') === '1' ||
+        params.get('bio') === 'true'
+      );
+    } catch {
+      return false;
+    }
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [activeEscrowChat, setActiveEscrowChat] = useState<EscrowChat | null>(null);
   const escrowOpeningRef = useRef(false);
+  const viewerCountryRef = useRef<string>(inferCountryFromBrowser());
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchViewerCountryCode().then((code) => {
+      if (active && code) viewerCountryRef.current = code;
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-stop the bio-link search pulse after 3 seconds
+  useEffect(() => {
+    if (!bioSearchPulse) return;
+    const timer = window.setTimeout(() => setBioSearchPulse(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [bioSearchPulse]);
+
+  // Dismiss bio-link search tooltip & pulse immediately when user starts typing
+  useEffect(() => {
+    if (!bioSearchHintVisible && !bioSearchPulse) return;
+    const dismissOnType = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter') {
+        setBioSearchPulse(false);
+        setBioSearchHintVisible(false);
+      }
+    };
+    window.addEventListener('keydown', dismissOnType);
+    return () => window.removeEventListener('keydown', dismissOnType);
+  }, [bioSearchHintVisible, bioSearchPulse]);
   const [focusedReelId, setFocusedReelId] = useState<string | null>(null);
   const [publicUsername, setPublicUsername] = useState<string | null>(() => {
     try {
@@ -193,9 +262,15 @@ export default function App() {
   // Content state (local published reels merged with Firestore/showcase reels)
   const [localReels, setLocalReels] = useState<ReelPost[]>(() => readLocalReels());
   const [remoteReels, setRemoteReels] = useState<ReelPost[]>(SHOWCASE_REELS);
+  const [reelsLoaded, setReelsLoaded] = useState(false);
+  const deepLinkDoneRef = useRef(false);
   const reels = useMemo(
-    () => mergeReels(localReels, remoteReels),
+    () => ensureReelsHaveDealCodes(mergeReels(localReels, remoteReels)),
     [localReels, remoteReels]
+  );
+  const existingDealCodes = useMemo(
+    () => reels.map((r) => r.dealCode || '').filter(Boolean),
+    [reels]
   );
   const [guides, setGuides] = useState<SeoGuide[]>(SHOWCASE_SEO_GUIDES);
 
@@ -207,6 +282,7 @@ export default function App() {
   const [productSheetReel, setProductSheetReel] = useState<ReelPost | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const clickCooldownRef = useRef<Record<string, number>>(readClickTimestamps());
+  const sessionClickRef = useRef<Record<string, number>>({});
   const [userPriceVotes, setUserPriceVotes] = useState<Record<string, PriceVoteOption>>(
     () => readUserPriceVotes()
   );
@@ -272,12 +348,12 @@ export default function App() {
       updateDocumentSeo({
         title:
           lang === 'ar'
-            ? 'SolveReels – فيديوهات قصيرة وعروض موثقة لصنّاع المحتوى'
-            : 'SolveReels – Short Reels & Verified Creator Offers',
+            ? 'همزات وصفقات – HotDeals | فيديوهات قصيرة وعروض موثقة'
+            : 'HotDeals – Short Reels & Verified Creator Offers',
         description:
           lang === 'ar'
-            ? 'اكتشف أفضل العروض والمنتجات الموثقة وأكواد الخصم الحصرية عبر فيديوهات قصيرة، وتعلم SEO واربح 1$ لكل 1000 مشاهدة.'
-            : 'Discover verified offers, promo codes, SEO guides, and earn $1 per 1,000 views with SolveReels.',
+            ? 'اكتشف أفضل العروض والمنتجات الموثقة وأكواد الخصم الحصرية عبر فيديوهات قصيرة، وتعلم SEO واربح 1$ لكل 1000 مشاهدة على همزات وصفقات.'
+            : 'Discover verified offers, promo codes, SEO guides, and earn $1 per 1,000 views with HotDeals.',
       });
     }
   }, [lang, activeTab]);
@@ -410,14 +486,50 @@ export default function App() {
             .filter((r) => !r.isHidden);
           setRemoteReels(live.length > 0 ? live : SHOWCASE_REELS);
         }
+        setReelsLoaded(true);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'reels');
         setRemoteReels(SHOWCASE_REELS);
+        setReelsLoaded(true);
       }
     );
     return unsub;
   }, []);
+
+  // Support deep links (?deal=ID or ?code=101) — jumps directly to matching offer card
+  useEffect(() => {
+    if (deepLinkDoneRef.current) return;
+    let dealIdParam = '';
+    let codeParam = '';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      dealIdParam = (params.get('deal') || '').trim();
+      codeParam = normalizeDealCode(params.get('code') || '');
+    } catch {
+      return;
+    }
+    if (!dealIdParam && !codeParam) {
+      deepLinkDoneRef.current = true;
+      return;
+    }
+    const target = reels.find((r) => {
+      if (dealIdParam && r.id === dealIdParam) return true;
+      if (codeParam && normalizeDealCode(r.dealCode) === codeParam) return true;
+      return false;
+    });
+    if (target) {
+      deepLinkDoneRef.current = true;
+      setPublicUsername(null);
+      setLocationFilter(DEFAULT_LOCATION_FILTER);
+      setActiveTab('reels');
+      setOfferSheetReelId(null);
+      setLastSearchCode(null);
+      setFocusedReelId(target.id);
+    } else if (reelsLoaded) {
+      deepLinkDoneRef.current = true;
+    }
+  }, [reels, reelsLoaded]);
 
   // Load SEO Guides from Firestore
   useEffect(() => {
@@ -538,11 +650,11 @@ export default function App() {
     try {
       if (navigator.share) {
         await navigator.share({
-          title: 'SolveReels',
+          title: t.brand,
           text:
             lang === 'ar'
-              ? 'اكتشف تطبيق SolveReels للفيديوهات القصيرة والعروض الموثقة'
-              : 'Check out SolveReels — short reels and verified offers',
+              ? 'اكتشف تطبيق همزات وصفقات للفيديوهات القصيرة والعروض الموثقة'
+              : 'Check out HotDeals — short reels and verified offers',
           url: SHARE_APP_URL,
         });
       } else {
@@ -693,8 +805,13 @@ export default function App() {
   };
 
   // Enforce bannerActive + clickLimit (auto-deactivating when clicks reach clickLimit),
-  // increment real click counter with cooldown, then open external URL.
-  const handleVisitOffer = (reel: ReelPost, openInNewTab = true) => {
+  // increment clicks & clicksByCountry[countryCode] ONLY when triggered from Visit Link
+  // with rapid-duplicate prevention in the same session, then open external URL.
+  const handleVisitOffer = (
+    reel: ReelPost,
+    openInNewTab = true,
+    recordClick = false
+  ) => {
     const safeUrl = sanitizeExternalUrl(reel.productUrl || '');
     if (!safeUrl) {
       showToast(
@@ -725,9 +842,13 @@ export default function App() {
     const cooldownKey = `${viewerKey}:${reel.id}`;
     const now = Date.now();
     const lastClickAt = clickCooldownRef.current[cooldownKey] || 0;
-    const isRapidDuplicate = now - lastClickAt < OFFER_CLICK_COOLDOWN_MS;
+    const lastSessionClickAt = sessionClickRef.current[reel.id] || 0;
+    const isRapidDuplicate =
+      now - lastClickAt < OFFER_CLICK_COOLDOWN_MS ||
+      now - lastSessionClickAt < OFFER_CLICK_COOLDOWN_MS;
 
-    if (!isRapidDuplicate) {
+    if (recordClick && !isRapidDuplicate) {
+      sessionClickRef.current[reel.id] = now;
       const nextMap: Record<string, number> = { ...clickCooldownRef.current, [cooldownKey]: now };
       for (const k of Object.keys(nextMap)) {
         if (now - nextMap[k] > 86_400_000) delete nextMap[k];
@@ -735,23 +856,40 @@ export default function App() {
       clickCooldownRef.current = nextMap;
       writeClickTimestamps(nextMap);
 
+      const rawCountry =
+        locationFilter.country && locationFilter.country !== 'GLOBAL'
+          ? locationFilter.country
+          : viewerCountryRef.current && viewerCountryRef.current !== 'GLOBAL'
+          ? viewerCountryRef.current
+          : reel.country && reel.country !== 'GLOBAL'
+          ? reel.country
+          : 'GLOBAL';
+      const countryCode = resolveSafeCountryCode(rawCountry);
       const nextClicks = currentClicks + 1;
       const nextBannerActive = nextClicks < clickLimit;
 
-      // 1) Update real click counter & auto-deactivate if limit reached
-      updateReelInState(reel.id, (r) => ({
-        ...r,
-        clicks: nextClicks,
-        clicksUsed: (r.clicksUsed || 0) + 1,
-        bannerActive: nextBannerActive,
-        isBannerActive: nextBannerActive,
-      }));
+      // 1) Update real click counter, country breakdown & auto-deactivate if limit reached
+      updateReelInState(reel.id, (r) => {
+        const prevMap = r.clicksByCountry || {};
+        return {
+          ...r,
+          clicks: nextClicks,
+          clicksUsed: (r.clicksUsed || 0) + 1,
+          clicksByCountry: {
+            ...prevMap,
+            [countryCode]: Math.max(0, Number(prevMap[countryCode]) || 0) + 1,
+          },
+          bannerActive: nextBannerActive,
+          isBannerActive: nextBannerActive,
+        };
+      });
 
-      // 2) Persist click increment & bannerActive state to Firestore immediately
+      // 2) Persist atomic click increments & bannerActive state to Firestore immediately
       if (!reel.isShowcase && !reel.isLocal) {
         updateDoc(doc(db, 'reels', reel.id), {
-          clicks: nextClicks,
+          clicks: increment(1),
           clicksUsed: increment(1),
+          [`clicksByCountry.${countryCode}`]: increment(1),
           bannerActive: nextBannerActive,
           isBannerActive: nextBannerActive,
         }).catch((err) => {
@@ -898,7 +1036,7 @@ export default function App() {
           buyerId: user.uid,
           buyerName: user.displayName || user.username || (lang === 'ar' ? 'صاحب الفيديو' : 'Creator'),
           sellerId: 'admin_admin1',
-          sellerName: lang === 'ar' ? 'إدارة SolveReels' : 'SolveReels Admin',
+          sellerName: lang === 'ar' ? 'إدارة همزات وصفقات' : 'HotDeals Admin',
           status: 'open',
           lastMessage:
             lang === 'ar'
@@ -930,6 +1068,22 @@ export default function App() {
     [user, lang, t.signInPrompt, handleClearPublicProfile, showToast]
   );
 
+  const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
+
+  const handleSelectSearchReel = useCallback(
+    (id: string, matchedCode?: string) => {
+      setPublicUsername(null);
+      setOfferSheetReelId(null);
+      setLocationFilter(DEFAULT_LOCATION_FILTER);
+      setLastSearchCode(matchedCode || null);
+      setFocusedReelId(id);
+      setActiveTab('reels');
+    },
+    []
+  );
+
+  const handleClearSearchCode = useCallback(() => setLastSearchCode(null), []);
+
   return (
     <ErrorBoundary>
       <div className="min-h-[100dvh] bg-[#09090b] text-zinc-100">
@@ -939,8 +1093,15 @@ export default function App() {
             lang={lang}
             locationFilter={locationFilter}
             onChangeLocation={setLocationFilter}
-            onOpenSearch={() => setSearchOpen(true)}
+            onOpenSearch={() => {
+              setBioSearchPulse(false);
+              setBioSearchHintVisible(false);
+              setSearchOpen(true);
+            }}
             floatingOverVideo={activeTab === 'reels'}
+            backToSearchCode={activeTab === 'reels' ? lastSearchCode : null}
+            highlightSearch={bioSearchPulse}
+            showSearchHint={bioSearchHintVisible}
           />
         )}
 
@@ -1023,6 +1184,7 @@ export default function App() {
               lang={lang}
               user={user}
               editingReel={editingReel}
+              existingDealCodes={existingDealCodes}
               onRequireAuth={handleSignIn}
               onPublished={(saved) => {
                 if (saved.isLocal) {
@@ -1075,6 +1237,39 @@ export default function App() {
                 setActiveTab('publish');
               }}
               onToggleReelStatus={handleToggleReelStatus}
+              onUpdateDealCode={async (reel, rawCode) => {
+                const clean = normalizeDealCode(rawCode);
+                if (!clean) {
+                  showToast(
+                    lang === 'ar'
+                      ? 'أدخل رقماً صحيحاً لكود العرض (مثال: 101)'
+                      : 'Enter a valid numeric deal code (e.g. 101)',
+                    'error'
+                  );
+                  return false;
+                }
+                if (isDealCodeTaken(clean, reels, reel.id)) {
+                  showToast(
+                    lang === 'ar'
+                      ? `الكود #${clean} مستخدم بالفعل في عرض آخر`
+                      : `Code #${clean} is already used by another deal`,
+                    'error'
+                  );
+                  return false;
+                }
+                updateReelInState(reel.id, (r) => ({ ...r, dealCode: clean }));
+                if (!reel.isLocal && !reel.isShowcase) {
+                  await updateDoc(doc(db, 'reels', reel.id), { dealCode: clean }).catch((err) =>
+                    handleFirestoreError(err, OperationType.UPDATE, `reels/${reel.id}`)
+                  );
+                }
+                showToast(
+                  lang === 'ar'
+                    ? `تم تحديث رقم العرض إلى #${clean}`
+                    : `Deal code updated to #${clean}`
+                );
+                return true;
+              }}
               onDeleteReelLocal={(id) => {
                 setLocalReels((prev) => prev.filter((r) => r.id !== id));
                 setRemoteReels((prev) => prev.filter((r) => r.id !== id));
@@ -1122,12 +1317,9 @@ export default function App() {
           open={searchOpen}
           reels={visibleReels}
           lang={lang}
-          onClose={() => setSearchOpen(false)}
-          onSelectReel={(id) => {
-            setLocationFilter(DEFAULT_LOCATION_FILTER);
-            setFocusedReelId(id);
-            setActiveTab('reels');
-          }}
+          onClose={handleCloseSearch}
+          onSelectReel={handleSelectSearchReel}
+          onClearSearchCode={handleClearSearchCode}
         />
 
         <CommentsDrawer
@@ -1277,6 +1469,20 @@ export default function App() {
             }
           }}
           onCopyPromo={handleCopyPromo}
+          onCopyDealCode={(code) =>
+            showToast(
+              lang === 'ar'
+                ? `تم نسخ كود العرض #${code}`
+                : `Copied deal code #${code}`
+            )
+          }
+          onCopyDealLink={() =>
+            showToast(
+              lang === 'ar'
+                ? 'تم نسخ رابط العرض المباشر'
+                : 'Direct deal link copied'
+            )
+          }
           onOpenShopProduct={(reel) => setProductSheetReel(reel)}
         />
 
@@ -1305,7 +1511,7 @@ export default function App() {
             setProductSheetReel(null);
             setCartOpen(true);
           }}
-          onVisitExternalOffer={handleVisitOffer}
+          onVisitExternalOffer={(reel) => handleVisitOffer(reel, true, false)}
           onWatchReel={(id) => {
             setFocusedReelId(id);
             setActiveTab('reels');

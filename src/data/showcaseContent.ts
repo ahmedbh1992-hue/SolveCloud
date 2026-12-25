@@ -160,15 +160,15 @@ export const SHOWCASE_SEO_GUIDES: SeoGuide[] = [
     titleAr: 'كيف تتصدر نتائج جوجل بعروض الريلز القصيرة في 2026',
     titleEn: 'How to Rank Short-Form Reel Offers on Google in 2026',
     metaDescriptionAr:
-      'دليل عملي لصناع المحتوى لكتابة عناوين SEO جذابة، استهداف الدول العربية والعالمية، وزيادة النقرات الموثقة على SolveReels.',
+      'دليل عملي لصناع المحتوى لكتابة عناوين SEO جذابة، استهداف الدول العربية والعالمية، وزيادة النقرات الموثقة على همزات وصفقات.',
     metaDescriptionEn:
-      'Practical playbook for creators to write compelling SEO titles, target high-intent countries, and boost verified clicks on SolveReels.',
+      'Practical playbook for creators to write compelling SEO titles, target high-intent countries, and boost verified clicks on HotDeals.',
     excerptAr:
       'تعلم خطوات بسيطة لتحويل كل فيديو قصير إلى صفحة عالية التحويل تجلب زيارات مجانية من محركات البحث.',
     excerptEn:
       'Learn practical steps to turn every short reel into an evergreen discovery asset bringing free search traffic.',
     contentAr: `## 1. اختيار الكلمات المفتاحية التي يبحث عنها المشتري
-قبل نشر أي فيديو أو عرض على SolveReels، اسأل نفسك: ما العبارة التي يكتبها المستخدم قبل الشراء؟ ركز على عبارات واضحة مثل "كود خصم"، "مراجعة"، "أفضل سعر"، مع ذكر اسم المنتج والدولة المستهدفة.
+قبل نشر أي فيديو أو عرض على همزات وصفقات، اسأل نفسك: ما العبارة التي يكتبها المستخدم قبل الشراء؟ ركز على عبارات واضحة مثل "كود خصم"، "مراجعة"، "أفضل سعر"، مع ذكر اسم المنتج والدولة المستهدفة.
 
 ## 2. صياغة عنوان قصير وواضح للبطاقة التسويقية
 العنوان الجيد للبطاقة يجب أن يجمع بين الفائدة والوضوح في أقل من 60 حرفاً. مثال: "سماعة عازلة للضوضاء بخصم 20%". تجنب الحشو أو التكرار حتى تبقى نسبة النقر مرتفعة.
@@ -179,7 +179,7 @@ export const SHOWCASE_SEO_GUIDES: SeoGuide[] = [
 ## 4. الاستمرار وربط الشروحات بملفك الشخصي
 شارك رابط ملفك الشخصي (?profile=username) في حساباتك الاجتماعية لبناء جمهور متابع حقيقي يضاعف مشاهداتك وأرباحك ($1 لكل 1000 مشاهدة).`,
     contentEn: `## 1. Choose High-Intent Keywords
-Before publishing any reel on SolveReels, think about what buyers actually search for: "promo code", "review", "best price", paired with the product name and target country.
+Before publishing any reel on HotDeals, think about what buyers actually search for: "promo code", "review", "best price", paired with the product name and target country.
 
 ## 2. Craft Clean, Concise Offer Titles
 Keep product titles under 60 characters and lead with the concrete value (for example: "Wireless ANC Headphones — 20% Off"). Clear copy consistently outperforms clickbait.
@@ -192,7 +192,7 @@ Share your personal profile link (?profile=username) across social channels to c
     categoryAr: 'تحسين محركات البحث',
     categoryEn: 'SEO Strategy',
     coverImage: '/src/assets/images/seo_guide_creator_1797651174331.jpg',
-    authorName: 'SolveReels Editorial',
+    authorName: 'HotDeals Editorial',
     readTimeMinutes: 5,
     viewsCount: 1482,
     publishedAt: Date.now() - 1000 * 60 * 60 * 48,
@@ -204,9 +204,9 @@ Share your personal profile link (?profile=username) across social channels to c
     titleAr: 'أفضل الممارسات لنشر عروض CPAGrip والمتاجر دون مخالفة القوانين',
     titleEn: 'Best Practices for Verified CPAGrip & Store Offers',
     metaDescriptionAr:
-      'شرح مبسط لكيفية توثيق روابط CPAGrip والمتاجر الإلكترونية داخل SolveReels وتحقيق أعلى معدل تحويل.',
+      'شرح مبسط لكيفية توثيق روابط CPAGrip والمتاجر الإلكترونية داخل همزات وصفقات وتحقيق أعلى معدل تحويل.',
     metaDescriptionEn:
-      'Step-by-step guide to verifying CPAGrip offers and e-commerce links inside SolveReels for higher conversions.',
+      'Step-by-step guide to verifying CPAGrip offers and e-commerce links inside HotDeals for higher conversions.',
     excerptAr:
       'اكتشف كيف تتحقق المنصة تلقائياً من الروابط وكيف تختار العرض المناسب لكل دولة من الـ 30 دولة المدعومة.',
     excerptEn:
@@ -230,7 +230,7 @@ Views accrue at $1.00 per 1,000 real views. When ready, request a payout via Mor
     categoryAr: 'التسويق بالعمولة',
     categoryEn: 'Affiliate Growth',
     coverImage: '/src/assets/images/reel_tech_headphones_1797651175739.jpg',
-    authorName: 'SolveReels Editorial',
+    authorName: 'HotDeals Editorial',
     readTimeMinutes: 4,
     viewsCount: 936,
     publishedAt: Date.now() - 1000 * 60 * 60 * 96,
@@ -247,12 +247,12 @@ export const LEGAL_DOCS: Record<
     titleEn: 'Privacy Policy',
     updatedAt: '2026-12-01',
     bodyAr: [
-      'نحترم خصوصية جميع زوار وصنّاع المحتوى في تطبيق SolveReels. عند تسجيل الدخول عبر Google، نجمع فقط الاسم، البريد الإلكتروني، وصورة الملف الشخصي لإنشاء حسابك وإدارة منشوراتك ومحفظتك.',
+      'نحترم خصوصية جميع زوار وصنّاع المحتوى في تطبيق همزات وصفقات. عند تسجيل الدخول عبر Google، نجمع فقط الاسم، البريد الإلكتروني، وصورة الملف الشخصي لإنشاء حسابك وإدارة منشوراتك ومحفظتك.',
       'تُرفع الفيديوهات والصور عبر خدمة Cloudinary الآمنة، وتُحفظ بيانات المنشورات والتعليقات وطلبات السحب في قاعدة بيانات Firebase Firestore.',
       'لا نبيع بياناتك الشخصية لأي طرف ثالث. يمكنك تعديل بيانات ملفك الشخصي أو التواصل مع الإدارة عبر المحادثة الداخلية في أي وقت لطلب حذف حسابك أو بياناتك.',
     ],
     bodyEn: [
-      'We respect the privacy of every viewer and creator on SolveReels. When you sign in with Google, we only collect your display name, email address, and profile avatar to manage your account, reels, and earnings wallet.',
+      'We respect the privacy of every viewer and creator on HotDeals. When you sign in with Google, we only collect your display name, email address, and profile avatar to manage your account, reels, and earnings wallet.',
       'Uploaded videos and images are stored via Cloudinary, and post metadata, comments, and payout requests are stored in Firebase Firestore.',
       'We never sell your personal information to third parties. You may edit your profile at any time or contact the admin team via in-app support chat to request account removal.',
     ],
@@ -277,12 +277,12 @@ export const LEGAL_DOCS: Record<
     titleEn: 'Disclaimer',
     updatedAt: '2026-12-01',
     bodyAr: [
-      'تعمل SolveReels كمنصة عرض ووسيط تقني يربط بين صنّاع المحتوى والمشاهدين. نظام التوثيق التلقائي يصنف الروابط بناءً على النطاقات المعروفة وتشفير HTTPS، لكنه لا يضمن سياسات أو جودة المنتجات لدى المتاجر الخارجية.',
+      'تعمل منصة همزات وصفقات كمنصة عرض ووسيط تقني يربط بين صنّاع المحتوى والمشاهدين. نظام التوثيق التلقائي يصنف الروابط بناءً على النطاقات المعروفة وتشفير HTTPS، لكنه لا يضمن سياسات أو جودة المنتجات لدى المتاجر الخارجية.',
       'بعض الروابط المنشورة قد تكون روابط تسويق بالعمولة (Affiliate) أو عروض CPAGrip، ويجب على المستخدم مراجعة شروط الموقع الخارجي قبل إتمام أي عملية شراء أو مشاركة بيانات حساسة.',
       'أرقام الأرباح التقديرية داخل المحفظة ($1 لكل 1000 مشاهدة) تخضع للمراجعة اليدوية من قبل الإدارة للتأكد من صحة الزيارات قبل الموافقة على السحب.',
     ],
     bodyEn: [
-      'SolveReels acts as a discovery platform connecting creators and viewers. Automatic link verification classifies domains and HTTPS status, but does not guarantee third-party merchant fulfillment or product quality.',
+      'HotDeals acts as a discovery platform connecting creators and viewers. Automatic link verification classifies domains and HTTPS status, but does not guarantee third-party merchant fulfillment or product quality.',
       'Certain published links may be affiliate or CPAGrip promotional offers. Always review external site terms before purchasing or submitting sensitive information.',
       'Wallet earnings estimates ($1 per 1,000 views) are reviewed by the administration to confirm authentic traffic before payout approval.',
     ],

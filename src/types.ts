@@ -66,8 +66,10 @@ export interface ReelPost {
   neighborhood?: string;
   category: string;
   productTitle: string;
+  productName?: string;
   productImage: string;
   promoCode?: string;
+  dealCode?: string;
   productUrl: string;
   linkType: LinkCategory;
   isVerifiedLink: boolean;
@@ -86,6 +88,7 @@ export interface ReelPost {
   viewsCount: number;
   // Click counter (starts at 0) + free banner limit (defaults to 10)
   clicks?: number;
+  clicksByCountry?: Record<string, number>;
   clickLimit?: number;
   bannerActive?: boolean;
   freeClicksRemaining: number;

@@ -134,7 +134,7 @@ export function InAppBrowserModal({
               <iframe
                 key={reloadKey}
                 src={safeUrl}
-                title={title || 'SolveReels Offer Browser'}
+                title={title || 'HotDeals Offer Browser'}
                 sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
                 referrerPolicy="no-referrer"
                 className="w-full h-full border-0 bg-white"

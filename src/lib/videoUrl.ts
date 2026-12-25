@@ -87,6 +87,10 @@ export function buildYouTubeIframeSrc(embedUrl: string, muted: boolean, autoplay
     url.searchParams.set('modestbranding', '1');
     url.searchParams.set('autoplay', autoplay ? '1' : '0');
     url.searchParams.set('mute', muted ? '1' : '0');
+    url.searchParams.set('enablejsapi', '1');
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      url.searchParams.set('origin', window.location.origin);
+    }
     return url.toString();
   } catch {
     return embedUrl;

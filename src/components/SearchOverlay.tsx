@@ -1,26 +1,47 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X, ShieldCheck, Play } from 'lucide-react';
 import type { Language, ReelPost } from '../types';
 import { getTranslations, formatCompactNumber } from '../lib/i18n';
 import { getCountryByCode } from '../lib/countries';
+import { formatDealCode, normalizeDealCode, parseDealSearchQuery } from '../lib/dealCode';
 
 interface SearchOverlayProps {
   open: boolean;
   reels: ReelPost[];
   lang: Language;
   onClose: () => void;
-  onSelectReel: (reelId: string) => void;
+  onSelectReel: (reelId: string, matchedCode?: string) => void;
+  onClearSearchCode?: () => void;
 }
 
-export function SearchOverlay({ open, reels, lang, onClose, onSelectReel }: SearchOverlayProps) {
+export function SearchOverlay({
+  open,
+  reels,
+  lang,
+  onClose,
+  onSelectReel,
+  onClearSearchCode,
+}: SearchOverlayProps) {
   const t = getTranslations(lang);
   const [queryText, setQueryText] = useState('');
+  const autoJumpArmedRef = useRef(false);
+  const autoJumpTimerRef = useRef<number | null>(null);
+
+  const parsedCode = useMemo(() => parseDealSearchQuery(queryText), [queryText]);
 
   const results = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     if (!q) return reels.slice(0, 12);
-    return reels.filter((r) => {
+
+    const matches = reels.filter((r) => {
+      const cleanCode = normalizeDealCode(r.dealCode);
+      if (parsedCode && cleanCode) {
+        if (cleanCode === parsedCode || cleanCode.includes(parsedCode)) return true;
+      }
       return (
+        r.id.toLowerCase() === q ||
+        (cleanCode && `#${cleanCode}`.includes(q)) ||
+        (cleanCode && `deal-${cleanCode}`.includes(q)) ||
         r.caption.toLowerCase().includes(q) ||
         r.productTitle.toLowerCase().includes(q) ||
         (r.promoCode || '').toLowerCase().includes(q) ||
@@ -29,7 +50,72 @@ export function SearchOverlay({ open, reels, lang, onClose, onSelectReel }: Sear
         r.category.toLowerCase().includes(q)
       );
     });
-  }, [queryText, reels]);
+
+    if (parsedCode) {
+      matches.sort((a, b) => {
+        const aExact = normalizeDealCode(a.dealCode) === parsedCode ? 0 : 1;
+        const bExact = normalizeDealCode(b.dealCode) === parsedCode ? 0 : 1;
+        return aExact - bExact;
+      });
+    }
+    return matches;
+  }, [queryText, reels, parsedCode]);
+
+  const exactCodeMatches = useMemo(() => {
+    if (!parsedCode) return [];
+    return reels.filter((r) => normalizeDealCode(r.dealCode) === parsedCode);
+  }, [parsedCode, reels]);
+
+  const exactCodeMatch = exactCodeMatches.length === 1 ? exactCodeMatches[0] : null;
+
+  // Disarm auto-jump whenever the overlay closes so returning to search shows results instead of bouncing back
+  useEffect(() => {
+    if (!open) {
+      autoJumpArmedRef.current = false;
+      if (autoJumpTimerRef.current !== null) {
+        window.clearTimeout(autoJumpTimerRef.current);
+        autoJumpTimerRef.current = null;
+      }
+    }
+  }, [open]);
+
+  // Automatically open the video/reels screen when a numeric code query matches exactly one deal
+  useEffect(() => {
+    if (autoJumpTimerRef.current !== null) {
+      window.clearTimeout(autoJumpTimerRef.current);
+      autoJumpTimerRef.current = null;
+    }
+    if (!open || !parsedCode || !autoJumpArmedRef.current) return;
+
+    const singleMatch = exactCodeMatch || (results.length === 1 ? results[0] : null);
+    if (!singleMatch) return;
+
+    autoJumpTimerRef.current = window.setTimeout(() => {
+      autoJumpTimerRef.current = null;
+      autoJumpArmedRef.current = false;
+      const codeToKeep = normalizeDealCode(singleMatch.dealCode) || parsedCode;
+      onSelectReel(singleMatch.id, codeToKeep);
+      onClose();
+    }, 350);
+
+    return () => {
+      if (autoJumpTimerRef.current !== null) {
+        window.clearTimeout(autoJumpTimerRef.current);
+        autoJumpTimerRef.current = null;
+      }
+    };
+  }, [open, parsedCode, exactCodeMatch, results, onSelectReel, onClose]);
+
+  const jumpToReel = (reel: ReelPost) => {
+    if (autoJumpTimerRef.current !== null) {
+      window.clearTimeout(autoJumpTimerRef.current);
+      autoJumpTimerRef.current = null;
+    }
+    autoJumpArmedRef.current = false;
+    const codeToKeep = parsedCode ? normalizeDealCode(reel.dealCode) || parsedCode : undefined;
+    onSelectReel(reel.id, codeToKeep);
+    onClose();
+  };
 
   if (!open) return null;
 
@@ -42,10 +128,42 @@ export function SearchOverlay({ open, reels, lang, onClose, onSelectReel }: Sear
             type="text"
             autoFocus
             value={queryText}
-            onChange={(e) => setQueryText(e.target.value)}
-            placeholder={t.searchPlaceholder}
-            className="w-full min-h-[44px] bg-white/[0.04] border border-white/10 rounded-xl ps-10 pe-4 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              autoJumpArmedRef.current = true;
+              setQueryText(nextVal);
+              if (!nextVal.trim()) {
+                onClearSearchCode?.();
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (exactCodeMatch || results.length === 1)) {
+                e.preventDefault();
+                const target = exactCodeMatch || results[0];
+                jumpToReel(target);
+              }
+            }}
+            placeholder={
+              lang === 'ar'
+                ? 'ابحث برقم العرض (#101) أو اسم المنتج أو الكود...'
+                : 'Search by deal code (#101), product, or promo...'
+            }
+            className="w-full min-h-[44px] bg-white/[0.04] border border-white/10 rounded-xl ps-10 pe-10 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
           />
+          {queryText && (
+            <button
+              type="button"
+              onClick={() => {
+                autoJumpArmedRef.current = false;
+                setQueryText('');
+                onClearSearchCode?.();
+              }}
+              aria-label={lang === 'ar' ? 'مسح البحث' : 'Clear search'}
+              className="absolute top-1/2 -translate-y-1/2 end-2.5 h-6 w-6 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-zinc-300"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
         <button
           type="button"
@@ -68,10 +186,7 @@ export function SearchOverlay({ open, reels, lang, onClose, onSelectReel }: Sear
                 <button
                   key={reel.id}
                   type="button"
-                  onClick={() => {
-                    onSelectReel(reel.id);
-                    onClose();
-                  }}
+                  onClick={() => jumpToReel(reel)}
                   className="group relative aspect-[9/15] rounded-2xl overflow-hidden bg-zinc-900/70 border border-white/10 hover:border-white/20 text-start transition-colors"
                 >
                   <img
@@ -84,6 +199,18 @@ export function SearchOverlay({ open, reels, lang, onClose, onSelectReel }: Sear
                   <div className="absolute top-2 start-2 flex items-center gap-1 text-[11px] text-white/90 bg-black/55 backdrop-blur-sm border border-white/10 px-2 py-0.5 rounded-full">
                     <span>{country.flag}</span>
                   </div>
+                  {formatDealCode(reel.dealCode) && (
+                    <div
+                      dir="ltr"
+                      className={`absolute top-2 end-2 text-[11px] font-bold font-mono tabular-nums px-2 py-0.5 rounded-full border backdrop-blur-sm ${
+                        parsedCode && normalizeDealCode(reel.dealCode) === parsedCode
+                          ? 'bg-rose-500 text-white border-rose-300/60 shadow-lg shadow-rose-500/30'
+                          : 'bg-black/65 text-rose-200 border-rose-400/35'
+                      }`}
+                    >
+                      {formatDealCode(reel.dealCode)}
+                    </div>
+                  )}
                   <div className="absolute bottom-0 inset-x-0 p-3 space-y-1.5">
                     <p className="text-xs font-semibold text-white line-clamp-2 leading-snug">
                       {reel.productTitle || reel.caption}

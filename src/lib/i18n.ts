@@ -2,14 +2,14 @@ import type { Language } from '../types';
 
 export const TRANSLATIONS = {
   ar: {
-    brand: 'SolveReels',
+    brand: 'همزات وصفقات',
     navReels: 'ريلز',
     navSeo: 'شروحات SEO',
     navPublish: 'نشر',
     navProfile: 'حسابي',
     search: 'بحث',
     shareApp: 'مشاركة التطبيق',
-    appLinkCopied: 'تم نسخ رابط تطبيق SolveReels بنجاح',
+    appLinkCopied: 'تم نسخ رابط تطبيق همزات وصفقات بنجاح',
     allCountries: 'فلتر الدول',
     global: 'عالمي',
     follow: 'متابعة',
@@ -33,7 +33,7 @@ export const TRANSLATIONS = {
     signInPrompt: 'سجّل الدخول باسم المستخدم وكلمة المرور للمتابعة',
     signInGoogle: 'تسجيل الدخول',
     signOut: 'تسجيل الخروج',
-    guestWelcomeTitle: 'حساب صانع المحتوى على SolveReels',
+    guestWelcomeTitle: 'حساب صانع المحتوى على همزات وصفقات',
     guestWelcomeDesc:
       'يمكنك تصفح جميع الريلز والشروحات كزائر، أو تسجيل الدخول لنشر فيديوهاتك ومتابعة إحصائيات النقرات والمشاهدات بسهولة.',
     editProfile: 'تعديل الملف',
@@ -140,7 +140,7 @@ export const TRANSLATIONS = {
     switchLang: 'EN',
     // TikTok Shop
     navShop: 'المتجر',
-    shopTitle: 'متجر SolveReels',
+    shopTitle: 'متجر همزات وصفقات',
     shopSubtitle: 'تسوّق المنتجات المعروضة في الريلز مباشرةً مع خصومات حصرية.',
     shopAll: 'الكل',
     shopSearchPlaceholder: 'ابحث عن منتج أو متجر...',
@@ -187,14 +187,14 @@ export const TRANSLATIONS = {
     off: 'خصم',
   },
   en: {
-    brand: 'SolveReels',
+    brand: 'HotDeals',
     navReels: 'Reels',
     navSeo: 'SEO Guides',
     navPublish: 'Publish',
     navProfile: 'Profile',
     search: 'Search',
     shareApp: 'Share App',
-    appLinkCopied: 'SolveReels app link copied to clipboard',
+    appLinkCopied: 'HotDeals app link copied to clipboard',
     allCountries: 'Countries',
     global: 'Global',
     follow: 'Follow',
@@ -218,7 +218,7 @@ export const TRANSLATIONS = {
     signInPrompt: 'Sign in with your username and password to continue',
     signInGoogle: 'Sign In',
     signOut: 'Sign Out',
-    guestWelcomeTitle: 'SolveReels Creator Account',
+    guestWelcomeTitle: 'HotDeals Creator Account',
     guestWelcomeDesc:
       'Browse all reels and SEO guides freely as a guest, or sign in to publish videos and track real views and clicks.',
     editProfile: 'Edit Profile',
@@ -325,7 +325,7 @@ export const TRANSLATIONS = {
     switchLang: 'AR',
     // TikTok Shop
     navShop: 'Shop',
-    shopTitle: 'SolveReels Shop',
+    shopTitle: 'HotDeals Shop',
     shopSubtitle: 'Buy products featured in reels directly with creator promo codes.',
     shopAll: 'All',
     shopSearchPlaceholder: 'Search products or creators...',

@@ -79,7 +79,15 @@ export function BottomNav({
           className="text-start mb-8 px-2"
         >
           <span className="text-2xl font-bold tracking-tight text-white whitespace-nowrap">
-            Solve<span className="text-rose-500">Reels</span>
+            {lang === 'ar' ? (
+              <>
+                همزات <span className="text-rose-500">وصفقات</span>
+              </>
+            ) : (
+              <>
+                Hot<span className="text-rose-500">Deals</span>
+              </>
+            )}
           </span>
         </button>
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Heart,
   MessageCircle,
@@ -11,20 +11,24 @@ import {
   ShieldCheck,
   Play,
   AlertCircle,
-  MapPin,
   Globe,
-  ChevronUp,
   BadgeCheck,
   User,
+  ExternalLink,
 } from 'lucide-react';
+import { StickerArrow } from './StickerArrow';
 import { doc, getDoc } from 'firebase/firestore';
 import type { Language, PriceVoteOption, ReelPost, UserProfile } from '../types';
 import { db } from '../lib/firebase';
 import { formatCompactNumber, getTranslations } from '../lib/i18n';
-import { getCountryByCode } from '../lib/countries';
-import { formatReelLocation } from '../data/locations';
-import { getDomainName, getPlatformName, sanitizeExternalUrl } from '../lib/linkVerifier';
+import {
+  getDomainName,
+  getPlatformName,
+  resolveReelProductName,
+  sanitizeExternalUrl,
+} from '../lib/linkVerifier';
 import { formatPriceDisplay, hasPositiveNumericPrice } from '../lib/price';
+import { formatDealCode } from '../lib/dealCode';
 import {
   getReelClickLimit,
   hasReachedClickLimit,
@@ -45,7 +49,7 @@ interface ReelsFeedProps {
   onToggleFollow: (creatorId: string) => void;
   onOpenComments: (reel: ReelPost) => void;
   onOpenReport: (reel: ReelPost) => void;
-  onVisitOffer: (reel: ReelPost, openInNewTab?: boolean) => void;
+  onVisitOffer: (reel: ReelPost, openInNewTab?: boolean, recordClick?: boolean) => void;
   onOpenProduct: (reel: ReelPost) => void;
   onCopyPromo: (code: string) => void;
   onOpenCreatorProfile: (username: string) => void;
@@ -80,11 +84,16 @@ export function ReelsFeed({
   const t = getTranslations(lang);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const ytInitialMuteRef = useRef<Record<string, boolean>>({});
+  const ytUnstartedTimerRef = useRef<number | null>(null);
   const viewedIdsRef = useRef<Set<string>>(new Set());
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(true);
   const [pausedMap, setPausedMap] = useState<Record<string, boolean>>({});
+  const [autoplayFailedMap, setAutoplayFailedMap] = useState<Record<string, boolean>>({});
+  const [videoErrorMap, setVideoErrorMap] = useState<Record<string, boolean>>({});
   const [heartPopId, setHeartPopId] = useState<string | null>(null);
   const [failedFavicons, setFailedFavicons] = useState<Record<string, boolean>>({});
   const [authorAvatars, setAuthorAvatars] = useState<Record<string, string>>({});
@@ -96,6 +105,43 @@ export function ReelsFeed({
     () => typeof document !== 'undefined' && document.hidden
   );
   const lastTapRef = useRef<Record<string, number>>({});
+
+  const sendYouTubeCommand = useCallback((reelId: string, func: string, args: unknown[] = []) => {
+    const iframe = iframeRefs.current[reelId];
+    if (!iframe?.contentWindow) return;
+    try {
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func, args }),
+        '*'
+      );
+    } catch {
+      // Ignore cross-origin messaging errors
+    }
+  }, []);
+
+  const playVideoWithFallback = useCallback(async (reelId: string, el: HTMLVideoElement) => {
+    try {
+      await el.play();
+      setAutoplayFailedMap((prev) => (prev[reelId] ? { ...prev, [reelId]: false } : prev));
+    } catch (err) {
+      const errName = (err as { name?: string } | null)?.name;
+      // Retry muted if the browser blocked unmuted autoplay
+      if (!el.muted) {
+        el.muted = true;
+        setMuted(true);
+        try {
+          await el.play();
+          setAutoplayFailedMap((prev) => (prev[reelId] ? { ...prev, [reelId]: false } : prev));
+          return;
+        } catch {
+          // Fall through to show direct play button
+        }
+      }
+      if (errName !== 'AbortError') {
+        setAutoplayFailedMap((prev) => (prev[reelId] ? prev : { ...prev, [reelId]: true }));
+      }
+    }
+  }, []);
 
   // Fetch latest creator photoURL from Firestore users/{uid} (never using video thumbnails)
   useEffect(() => {
@@ -169,19 +215,43 @@ export function ReelsFeed({
     };
   }, [activeReelId, activeReelHasPrice]);
 
-  // Scroll to focused reel when picked from search or profile
+  // Jump immediately to focused reel (from search by code, deep link ?deal=ID/?code=105, or profile)
   useEffect(() => {
     if (!focusedReelId || !containerRef.current) return;
     const idx = reels.findIndex((r) => r.id === focusedReelId);
     if (idx >= 0) {
-      const target = containerRef.current.children[idx] as HTMLElement | undefined;
+      const targetReel = reels[idx];
+      const container = containerRef.current;
+      const target = container.children[idx] as HTMLElement | undefined;
+
+      // Clear manual pause & previous failure states so playback begins immediately
+      setPausedMap((prev) => (prev[focusedReelId] ? { ...prev, [focusedReelId]: false } : prev));
+      setAutoplayFailedMap((prev) =>
+        prev[focusedReelId] ? { ...prev, [focusedReelId]: false } : prev
+      );
+      setVideoErrorMap((prev) => (prev[focusedReelId] ? { ...prev, [focusedReelId]: false } : prev));
+      // Start YouTube embeds muted on jump so browsers permit immediate autoplay
+      ytInitialMuteRef.current[focusedReelId] = true;
+
       if (target) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        setActiveIndex(idx);
+        container.scrollTop = target.offsetTop;
+        target.scrollIntoView({ behavior: 'auto', block: 'start' });
       }
+      setActiveIndex(idx);
+
+      if (targetReel && !viewedIdsRef.current.has(targetReel.id)) {
+        viewedIdsRef.current.add(targetReel.id);
+        onRecordView(targetReel);
+      }
+
+      const videoEl = videoRefs.current[focusedReelId];
+      if (videoEl) {
+        playVideoWithFallback(focusedReelId, videoEl);
+      }
+
       onClearFocusedReel();
     }
-  }, [focusedReelId, reels, onClearFocusedReel]);
+  }, [focusedReelId, reels, onClearFocusedReel, onRecordView, playVideoWithFallback]);
 
   // Track visible active reel with IntersectionObserver
   useEffect(() => {
@@ -219,7 +289,7 @@ export function ReelsFeed({
         const el = videoRefs.current[reel.id];
         if (!el) return;
         if (!hidden && idx === activeIndex && !pausedMap[reel.id]) {
-          el.play().catch(() => {});
+          playVideoWithFallback(reel.id, el);
         } else {
           el.pause();
         }
@@ -228,7 +298,99 @@ export function ReelsFeed({
     syncPlayback();
     document.addEventListener('visibilitychange', syncPlayback);
     return () => document.removeEventListener('visibilitychange', syncPlayback);
-  }, [activeIndex, pausedMap, reels]);
+  }, [activeIndex, pausedMap, reels, playVideoWithFallback]);
+
+  // Keep YouTube iframe mute state synced via postMessage without reloading the iframe
+  useEffect(() => {
+    if (!activeReelId) return;
+    if (!iframeRefs.current[activeReelId]) return;
+    sendYouTubeCommand(activeReelId, muted ? 'mute' : 'unMute');
+  }, [muted, activeReelId, sendYouTubeCommand]);
+
+  // Listen to YouTube player state/errors to surface a clear direct Play button if autoplay is blocked
+  useEffect(() => {
+    if (!activeReelId) return;
+
+    const clearUnstartedTimer = () => {
+      if (ytUnstartedTimerRef.current !== null) {
+        window.clearTimeout(ytUnstartedTimerRef.current);
+        ytUnstartedTimerRef.current = null;
+      }
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (
+        typeof event.origin === 'string' &&
+        !event.origin.includes('youtube.com') &&
+        !event.origin.includes('youtube-nocookie.com')
+      ) {
+        return;
+      }
+      let payload: Record<string, unknown> | null = null;
+      if (typeof event.data === 'string') {
+        try {
+          payload = JSON.parse(event.data) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+      } else if (event.data && typeof event.data === 'object') {
+        payload = event.data as Record<string, unknown>;
+      }
+      if (!payload) return;
+
+      const iframe = iframeRefs.current[activeReelId];
+      if (!iframe || (event.source && event.source !== iframe.contentWindow)) return;
+
+      if (payload.event === 'onError') {
+        clearUnstartedTimer();
+        setVideoErrorMap((prev) => ({ ...prev, [activeReelId]: true }));
+        setAutoplayFailedMap((prev) => ({ ...prev, [activeReelId]: true }));
+        return;
+      }
+
+      if (payload.event === 'onReady') {
+        sendYouTubeCommand(activeReelId, muted ? 'mute' : 'unMute');
+        sendYouTubeCommand(activeReelId, 'playVideo');
+        return;
+      }
+
+      const info = payload.info as { playerState?: number } | undefined;
+      if (info && typeof info.playerState === 'number') {
+        const state = info.playerState;
+        // 1 = playing, 3 = buffering
+        if (state === 1 || state === 3) {
+          clearUnstartedTimer();
+          setAutoplayFailedMap((prev) =>
+            prev[activeReelId] ? { ...prev, [activeReelId]: false } : prev
+          );
+          setVideoErrorMap((prev) =>
+            prev[activeReelId] ? { ...prev, [activeReelId]: false } : prev
+          );
+        } else if (state === 5) {
+          // 5 = cued (autoplay prevented)
+          clearUnstartedTimer();
+          setAutoplayFailedMap((prev) =>
+            prev[activeReelId] ? prev : { ...prev, [activeReelId]: true }
+          );
+        } else if (state === -1) {
+          // -1 = unstarted: wait briefly before showing direct play button
+          clearUnstartedTimer();
+          ytUnstartedTimerRef.current = window.setTimeout(() => {
+            setAutoplayFailedMap((prev) =>
+              prev[activeReelId] ? prev : { ...prev, [activeReelId]: true }
+            );
+            ytUnstartedTimerRef.current = null;
+          }, 1600);
+        }
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => {
+      clearUnstartedTimer();
+      window.removeEventListener('message', onMessage);
+    };
+  }, [activeReelId, muted, sendYouTubeCommand]);
 
   if (reels.length === 0) {
     return (
@@ -262,8 +424,32 @@ export function ReelsFeed({
     }
 
     if (reel.videoUrl) {
-      setPausedMap((prev) => ({ ...prev, [reel.id]: !prev[reel.id] }));
+      const nextPaused = !pausedMap[reel.id];
+      setPausedMap((prev) => ({ ...prev, [reel.id]: nextPaused }));
+      if (!nextPaused) {
+        const el = videoRefs.current[reel.id];
+        if (el) playVideoWithFallback(reel.id, el);
+      }
     }
+  };
+
+  const handleDirectPlay = (reel: ReelPost, isYouTube: boolean) => {
+    setPausedMap((prev) => ({ ...prev, [reel.id]: false }));
+    setAutoplayFailedMap((prev) => ({ ...prev, [reel.id]: false }));
+
+    if (isYouTube) {
+      sendYouTubeCommand(reel.id, muted ? 'mute' : 'unMute');
+      sendYouTubeCommand(reel.id, 'playVideo');
+      return;
+    }
+
+    const el = videoRefs.current[reel.id];
+    if (!el) return;
+    if (videoErrorMap[reel.id]) {
+      setVideoErrorMap((prev) => ({ ...prev, [reel.id]: false }));
+      el.load();
+    }
+    playVideoWithFallback(reel.id, el);
   };
 
   return (
@@ -293,17 +479,21 @@ export function ReelsFeed({
         const showPromoCard = hasOffer && !reelPaused;
         const showVoteBanner = isActive && showPromoCard && hasExplicitPrice && Boolean(onPriceVote);
         const currentUserVote = userPriceVotes[reel.id] || null;
-        const country = getCountryByCode(reel.country);
-        const locationLabel = formatReelLocation(
-          { country: reel.country, city: reel.city, neighborhood: reel.neighborhood },
-          lang
-        );
-        const hasSubLocation = Boolean(reel.city && reel.city !== 'ALL' && reel.country !== 'GLOBAL');
         const mediaInfo = getReelMediaInfo(reel);
         const isYouTubeEmbed =
           (mediaInfo.mediaType === 'youtube' || mediaInfo.mediaType === 'shorts') &&
           Boolean(mediaInfo.embedUrl);
         const fallbackPoster = reel.posterUrl || reel.productImage || mediaInfo.thumbnailUrl || '';
+
+        const safeVideoUrl = sanitizeExternalUrl(reel.videoUrl || '');
+        const initialYtMute = Object.prototype.hasOwnProperty.call(ytInitialMuteRef.current, reel.id)
+          ? ytInitialMuteRef.current[reel.id]
+          : true;
+        if (isActive && !Object.prototype.hasOwnProperty.call(ytInitialMuteRef.current, reel.id)) {
+          ytInitialMuteRef.current[reel.id] = initialYtMute;
+        }
+        const autoplayFailed = Boolean(autoplayFailedMap[reel.id]);
+        const hasVideoError = Boolean(videoErrorMap[reel.id]);
 
         return (
           <section
@@ -332,11 +522,42 @@ export function ReelsFeed({
                 <div className="absolute inset-0 bg-black">
                   {isActive && !tabHidden ? (
                     <iframe
-                      src={buildYouTubeIframeSrc(mediaInfo.embedUrl, muted, true)}
+                      ref={(el) => {
+                        iframeRefs.current[reel.id] = el;
+                      }}
+                      src={buildYouTubeIframeSrc(mediaInfo.embedUrl, initialYtMute, true)}
                       title={reel.productTitle || reel.caption || 'Video'}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                       allowFullScreen
                       referrerPolicy="strict-origin-when-cross-origin"
+                      onLoad={(e) => {
+                        const win = e.currentTarget.contentWindow;
+                        if (!win) return;
+                        try {
+                          win.postMessage(
+                            JSON.stringify({ event: 'listening', id: reel.id }),
+                            '*'
+                          );
+                          win.postMessage(
+                            JSON.stringify({
+                              event: 'command',
+                              func: initialYtMute ? 'mute' : 'unMute',
+                              args: [],
+                            }),
+                            '*'
+                          );
+                          win.postMessage(
+                            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+                            '*'
+                          );
+                        } catch {
+                          // Ignore cross-origin errors
+                        }
+                      }}
+                      onError={() => {
+                        setVideoErrorMap((prev) => ({ ...prev, [reel.id]: true }));
+                        setAutoplayFailedMap((prev) => ({ ...prev, [reel.id]: true }));
+                      }}
                       className="w-full h-full border-0"
                     />
                   ) : (
@@ -356,7 +577,37 @@ export function ReelsFeed({
                       </div>
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/85 pointer-events-none" />
+                  {/* Bottom-only scrim keeps top of video clear after load */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent pointer-events-none" />
+
+                  {/* Direct Play fallback when YouTube autoplay is blocked or fails */}
+                  {isActive && (autoplayFailed || hasVideoError) && (
+                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 pointer-events-none">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDirectPlay(reel, true);
+                        }}
+                        className="pointer-events-auto inline-flex items-center gap-2.5 h-12 px-6 rounded-full bg-rose-500 hover:bg-rose-400 active:scale-95 text-white text-sm font-bold shadow-2xl shadow-black/60 border border-white/20 transition-all"
+                      >
+                        <Play className="w-5 h-5 fill-white" />
+                        <span>{lang === 'ar' ? 'تشغيل الفيديو' : 'Play video'}</span>
+                      </button>
+                      {hasVideoError && safeVideoUrl && (
+                        <a
+                          href={safeVideoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="pointer-events-auto inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-black/75 hover:bg-black/90 text-zinc-100 text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>{lang === 'ar' ? 'فتح رابط الفيديو' : 'Open video link'}</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div
@@ -370,10 +621,28 @@ export function ReelsFeed({
                       }}
                       src={reel.videoUrl}
                       poster={fallbackPoster}
+                      autoPlay={isActive && !isPaused && !tabHidden}
                       loop
                       playsInline
                       muted={muted}
-                      preload="metadata"
+                      preload={isActive ? 'auto' : 'metadata'}
+                      onCanPlay={(e) => {
+                        if (isActive && !tabHidden && !pausedMap[reel.id]) {
+                          playVideoWithFallback(reel.id, e.currentTarget);
+                        }
+                      }}
+                      onPlaying={() => {
+                        setAutoplayFailedMap((prev) =>
+                          prev[reel.id] ? { ...prev, [reel.id]: false } : prev
+                        );
+                        setVideoErrorMap((prev) =>
+                          prev[reel.id] ? { ...prev, [reel.id]: false } : prev
+                        );
+                      }}
+                      onError={() => {
+                        setVideoErrorMap((prev) => ({ ...prev, [reel.id]: true }));
+                        setAutoplayFailedMap((prev) => ({ ...prev, [reel.id]: true }));
+                      }}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -385,16 +654,50 @@ export function ReelsFeed({
                     />
                   )}
 
-                  {/* Subtle top & bottom measured scrims for WCAG AA legibility */}
-                  <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/90 pointer-events-none" />
+                  {/* Bottom-only scrim keeps top of video clear after load */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent pointer-events-none" />
 
-                  {isPaused && reel.videoUrl && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-sm flex items-center justify-center text-white">
-                        <Play className="w-7 h-7 fill-white ms-0.5" />
-                      </div>
+                  {isActive && reel.videoUrl && (autoplayFailed || hasVideoError) ? (
+                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 pointer-events-none">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDirectPlay(reel, false);
+                        }}
+                        className="pointer-events-auto inline-flex items-center gap-2.5 h-12 px-6 rounded-full bg-rose-500 hover:bg-rose-400 active:scale-95 text-white text-sm font-bold shadow-2xl shadow-black/60 border border-white/20 transition-all"
+                      >
+                        <Play className="w-5 h-5 fill-white" />
+                        <span>{lang === 'ar' ? 'تشغيل الفيديو' : 'Play video'}</span>
+                      </button>
+                      {hasVideoError && safeVideoUrl && (
+                        <a
+                          href={safeVideoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="pointer-events-auto inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-black/75 hover:bg-black/90 text-zinc-100 text-xs font-medium border border-white/15 backdrop-blur-md transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>{lang === 'ar' ? 'فتح رابط الفيديو' : 'Open video link'}</span>
+                        </a>
+                      )}
                     </div>
-                  )}
+                  ) : isPaused && reel.videoUrl ? (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDirectPlay(reel, false);
+                        }}
+                        aria-label={lang === 'ar' ? 'تشغيل الفيديو' : 'Play video'}
+                        className="pointer-events-auto w-16 h-16 rounded-full bg-black/60 hover:bg-black/75 backdrop-blur-sm flex items-center justify-center text-white border border-white/15 transition-colors"
+                      >
+                        <Play className="w-7 h-7 fill-white ms-0.5" />
+                      </button>
+                    </div>
+                  ) : null}
 
                   {heartPopId === reel.id && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -405,7 +708,7 @@ export function ReelsFeed({
               )}
 
               {/* Side Action Rail */}
-              <div className="absolute end-3 bottom-24 lg:bottom-8 z-20 flex flex-col items-center gap-4">
+              <div className="absolute end-3 bottom-[calc(4rem+env(safe-area-inset-bottom,0px)+72px)] lg:bottom-[78px] z-20 flex flex-col items-center gap-4">
                 {/* Creator Avatar + Follow */}
                 <div className="relative mb-1">
                   {(() => {
@@ -537,8 +840,16 @@ export function ReelsFeed({
                 </button>
               </div>
 
-              {/* Lower Metadata + Floating Promotional Card */}
-              <div className="absolute bottom-[calc(4rem+env(safe-area-inset-bottom,0px)+6px)] lg:bottom-3 start-3 end-[72px] z-20 flex flex-col gap-2">
+              {/* Lower Metadata (sits cleanly above the widened promo banner and clears the side action rail) */}
+              <div
+                className={`absolute start-3 end-[72px] z-20 flex flex-col gap-2 ${
+                  showPromoCard
+                    ? 'bottom-[calc(4rem+env(safe-area-inset-bottom,0px)+92px)] lg:bottom-[98px]'
+                    : reelPaused && (isOwner || canManageAll)
+                    ? 'bottom-[calc(4rem+env(safe-area-inset-bottom,0px)+58px)] lg:bottom-[64px]'
+                    : 'bottom-[calc(4rem+env(safe-area-inset-bottom,0px)+8px)] lg:bottom-4'
+                }`}
+              >
                 {/* Temporary Translucent Price Voting Banner (4s auto fade-out, price > 0 only) */}
                 {showVoteBanner && (
                   <div
@@ -632,108 +943,6 @@ export function ReelsFeed({
                   </div>
                 )}
 
-                {/* Floating Shoppable Promo Card — clicking banner body opens details sheet */}
-                {showPromoCard ? (
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpenProduct(reel)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onOpenProduct(reel);
-                      }
-                    }}
-                    className="relative w-full h-11 max-h-12 flex items-center justify-between gap-1.5 rounded-2xl bg-zinc-900/80 backdrop-blur-md border border-white/10 hover:border-white/25 active:scale-[0.98] px-2.5 py-1.5 shadow-xl cursor-pointer transition whitespace-nowrap"
-                  >
-                    {/* Subtle top handle bar hinting the card opens upward */}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 w-7 h-0.5 rounded-full bg-white/25"
-                    />
-
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1 text-start">
-                      <img
-                        src={reel.productImage || reel.posterUrl}
-                        alt={reel.productTitle}
-                        referrerPolicy="no-referrer"
-                        className="w-7 h-7 rounded-md object-cover border border-white/10 shrink-0 bg-zinc-950"
-                      />
-
-                      <div className="flex items-center gap-1.5 min-w-0 whitespace-nowrap">
-                        {offerHostname &&
-                          (faviconUrl ? (
-                            <img
-                              src={faviconUrl}
-                              alt=""
-                              aria-hidden="true"
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              onError={() =>
-                                setFailedFavicons((prev) =>
-                                  prev[offerHostname] ? prev : { ...prev, [offerHostname]: true }
-                                )
-                              }
-                              className="w-4 h-4 rounded-sm shrink-0 object-contain bg-white/10"
-                            />
-                          ) : (
-                            <Globe className="w-4 h-4 text-zinc-400 shrink-0" />
-                          ))}
-                        {platformName && (
-                          <span
-                            className="inline-flex items-center gap-1.5 min-w-0 text-xs font-medium text-zinc-100 whitespace-nowrap leading-none"
-                            title={offerHostname || platformName}
-                          >
-                            <span className="truncate">{platformName}</span>
-                            <BadgeCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-                      {priceDisplay && (
-                        <span
-                          className="text-xs font-bold text-rose-400 font-mono tabular-nums leading-none whitespace-nowrap truncate max-w-[92px]"
-                          title={priceDisplay}
-                        >
-                          {priceDisplay}
-                        </span>
-                      )}
-                      {!isBannerActive(reel) && !isOwner && (
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/35 text-rose-200 text-[10px] font-semibold leading-none shrink-0 whitespace-nowrap">
-                          {lang === 'ar' ? 'متوقف' : 'Paused'}
-                        </span>
-                      )}
-                      <span
-                        className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-zinc-200 text-xs font-mono tabular-nums leading-none shrink-0 whitespace-nowrap"
-                        title={`${totalRemainingClicks} / ${getReelClickLimit(reel)} ${lang === 'ar' ? 'نقرة' : 'clicks'}`}
-                        aria-label={`${totalRemainingClicks} ${lang === 'ar' ? 'نقرة' : 'clicks'}`}
-                      >
-                        {totalRemainingClicks} {lang === 'ar' ? 'نقرة' : 'clicks'}
-                      </span>
-                      <span
-                        aria-label={lang === 'ar' ? 'التفاصيل' : 'Details'}
-                        title={lang === 'ar' ? 'التفاصيل' : 'Details'}
-                        className="shrink-0 inline-flex items-center justify-center bg-white/10 hover:bg-white/15 rounded-full p-1 text-zinc-200 transition-colors"
-                      >
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                  </div>
-                ) : reelPaused && (isOwner || canManageAll) ? (
-                  <div className="rounded-xl bg-zinc-900/85 backdrop-blur-md border border-amber-500/30 px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] text-amber-200">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                    <span className="truncate">
-                      {totalRemainingClicks <= 0
-                        ? t.bannerPausedOwner
-                        : lang === 'ar'
-                        ? 'هذا المنشور متوقف مؤقتاً ولا يظهر للزوار الآخرين.'
-                        : 'This post is paused and hidden from other visitors.'}
-                    </span>
-                  </div>
-                ) : null}
-
                 {/* Creator Info & Caption */}
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center gap-1.5 flex-wrap text-xs">
@@ -745,17 +954,6 @@ export function ReelsFeed({
                       <span>@{reel.authorUsername}</span>
                       {reel.authorVerified && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />}
                     </button>
-                    <span className="text-zinc-400" aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 text-zinc-200">
-                      {reel.country === 'GLOBAL' || !reel.country ? (
-                        <Globe className="w-3 h-3 text-emerald-400 shrink-0" />
-                      ) : hasSubLocation ? (
-                        <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
-                      ) : (
-                        <span className="leading-none">{country.flag}</span>
-                      )}
-                      <span>{locationLabel}</span>
-                    </span>
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[10px] text-zinc-200 font-mono tabular-nums leading-none">
                       {formatCompactNumber(reel.viewsCount)} {t.views}
                     </span>
@@ -767,6 +965,150 @@ export function ReelsFeed({
                   )}
                 </div>
               </div>
+
+              {/* Wide Low-Profile Bottom Promo Banner (independent from caption & side rail) */}
+              {showPromoCard ? (
+                <div className="absolute bottom-[calc(4rem+env(safe-area-inset-bottom,0px)+8px)] lg:bottom-3 inset-x-2.5 sm:inset-x-3.5 z-20">
+                  {/* Floating white downward sticker arrow anchored above the banner top edge */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none select-none absolute -top-6 left-1/2 -translate-x-1/2 z-30 flex items-center justify-center"
+                  >
+                    <StickerArrow direction="down" variant="white" className="w-7 h-7" />
+                  </div>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpenProduct(reel)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenProduct(reel);
+                      }
+                    }}
+                    className="w-full flex flex-col gap-1 rounded-2xl bg-black/35 backdrop-blur-md border border-white/20 hover:border-white/35 active:scale-[0.99] px-2 sm:px-2.5 py-1.5 shadow-2xl shadow-black/45 cursor-pointer transition whitespace-nowrap"
+                  >
+                    {/* Row 1: Thumbnail -> Code (#105) -> Green Verified Badge + Full Platform Name | Price -> Clicks */}
+                    <div className="w-full flex items-center justify-between gap-1.5 sm:gap-2">
+                    {/* Start group: Thumbnail -> Code (#105) -> Green Verified Badge + Full Platform Name */}
+                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
+                      <img
+                        src={reel.productImage || reel.posterUrl}
+                        alt={reel.productTitle}
+                        referrerPolicy="no-referrer"
+                        className="w-7 h-7 rounded-lg object-cover border border-white/10 shrink-0 bg-zinc-950"
+                      />
+
+                      {formatDealCode(reel.dealCode) && (
+                        <span
+                          dir="ltr"
+                          className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-gradient-to-b from-sky-500 to-blue-600 border border-sky-300/90 text-[11px] font-black text-white font-mono tabular-nums leading-none shrink-0 shadow-md shadow-sky-500/50"
+                        >
+                          {formatDealCode(reel.dealCode)}
+                        </span>
+                      )}
+
+                      <div className="inline-flex items-center gap-1 min-w-0">
+                        <span
+                          className="inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-emerald-500/15 border border-emerald-400/30 shrink-0"
+                          title={offerHostname || platformName || (lang === 'ar' ? 'عرض موثّق' : 'Verified offer')}
+                          aria-label={lang === 'ar' ? 'عرض موثّق' : 'Verified offer'}
+                        >
+                          <BadgeCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        </span>
+
+                        {offerHostname && platformName && (
+                          <span
+                            dir="ltr"
+                            title={offerHostname}
+                            className="inline-flex items-center gap-1 min-w-0 text-[11px] sm:text-xs font-medium text-zinc-200 whitespace-nowrap leading-none"
+                          >
+                            {faviconUrl ? (
+                              <img
+                                src={faviconUrl}
+                                alt=""
+                                aria-hidden="true"
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedFavicons((prev) =>
+                                    prev[offerHostname] ? prev : { ...prev, [offerHostname]: true }
+                                  )
+                                }
+                                className="hidden sm:block w-3.5 h-3.5 rounded-sm shrink-0 object-contain bg-white/10"
+                              />
+                            ) : (
+                              <Globe className="hidden sm:block w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                            )}
+                            <span className="truncate">{platformName}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* End group: Price (300 DH) -> Clicks */}
+                    <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+                      {priceDisplay && (
+                        <span
+                          dir="ltr"
+                          className="inline-flex items-center px-2.5 py-1 rounded-full bg-gradient-to-b from-rose-500 to-rose-600 border border-rose-300/45 text-xs sm:text-[13px] font-black text-white font-mono tabular-nums leading-none no-underline whitespace-nowrap shrink-0 shadow-md shadow-rose-500/35"
+                          title={priceDisplay}
+                        >
+                          {priceDisplay}
+                        </span>
+                      )}
+                      {!isBannerActive(reel) && !isOwner && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/35 text-rose-200 text-[10px] font-semibold leading-none shrink-0 whitespace-nowrap">
+                          {lang === 'ar' ? 'متوقف' : 'Paused'}
+                        </span>
+                      )}
+                      <span
+                        className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-zinc-200 text-[11px] font-mono tabular-nums leading-none shrink-0 whitespace-nowrap"
+                        title={`${totalRemainingClicks} / ${getReelClickLimit(reel)} ${lang === 'ar' ? 'نقرة' : 'clicks'}`}
+                        aria-label={`${totalRemainingClicks} ${lang === 'ar' ? 'نقرة' : 'clicks'}`}
+                      >
+                        {totalRemainingClicks} {lang === 'ar' ? 'نقرة' : 'clicks'}
+                      </span>
+                    </div>
+                    </div>
+
+                    {/* Row 2: Crisp White Product Name + tiny promo badge when promoCode exists */}
+                    {(() => {
+                      const bannerProductName = resolveReelProductName(reel);
+                      const hasPromo = Boolean((reel.promoCode || '').trim());
+                      if (!bannerProductName && !hasPromo) return null;
+                      return (
+                        <div className="w-full min-w-0 flex items-center justify-between gap-1.5 text-start">
+                          <p
+                            title={bannerProductName}
+                            className="text-[11px] sm:text-xs font-semibold text-white leading-tight truncate whitespace-nowrap min-w-0 flex-1"
+                          >
+                            {bannerProductName}
+                          </p>
+                          {hasPromo && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold leading-none shrink-0 whitespace-nowrap bg-emerald-500/20 border border-emerald-400/40 text-emerald-200">
+                              {lang === 'ar' ? 'كود' : 'Code'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              ) : reelPaused && (isOwner || canManageAll) ? (
+                <div className="absolute bottom-[calc(4rem+env(safe-area-inset-bottom,0px)+8px)] lg:bottom-3 inset-x-2.5 sm:inset-x-3.5 z-20">
+                  <div className="rounded-2xl bg-zinc-900/85 backdrop-blur-md border border-amber-500/30 px-3 py-2 flex items-center gap-1.5 text-[11px] text-amber-200">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                    <span className="truncate">
+                      {totalRemainingClicks <= 0
+                        ? t.bannerPausedOwner
+                        : lang === 'ar'
+                        ? 'هذا المنشور متوقف مؤقتاً ولا يظهر للزوار الآخرين.'
+                        : 'This post is paused and hidden from other visitors.'}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </section>
         );

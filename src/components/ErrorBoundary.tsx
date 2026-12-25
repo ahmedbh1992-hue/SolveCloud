@@ -17,7 +17,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error) {
-    console.error('SolveReels boundary caught:', error);
+    console.error('HotDeals boundary caught:', error);
   }
 
   render() {
@@ -28,7 +28,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
-            <h2 className="text-lg font-semibold text-white">SolveReels</h2>
+            <h2 className="text-lg font-semibold text-white">همزات وصفقات · HotDeals</h2>
             <p className="text-sm text-zinc-400 break-words">{this.state.message}</p>
             <button
               type="button"

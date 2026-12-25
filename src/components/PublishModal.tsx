@@ -25,8 +25,9 @@ import {
   uploadToCloudinary,
   type UploadProgressInfo,
 } from '../lib/cloudinary';
-import { sanitizeExternalUrl, verifyOfferLink } from '../lib/linkVerifier';
+import { extractProductNameFromUrl, sanitizeExternalUrl, verifyOfferLink } from '../lib/linkVerifier';
 import { hasAdminAccess, isOwnerUser } from '../lib/roles';
+import { allocateNextDealCode } from '../lib/dealCode';
 import { isPureNumericPrice } from '../lib/price';
 import { parseVideoUrl } from '../lib/videoUrl';
 import {
@@ -41,6 +42,7 @@ interface PublishModalProps {
   lang: Language;
   user: UserProfile | null;
   editingReel?: ReelPost | null;
+  existingDealCodes?: string[];
   onRequireAuth: () => void;
   onPublished: (reel: ReelPost) => void;
   onCancel: () => void;
@@ -52,6 +54,7 @@ export function PublishModal({
   lang,
   user,
   editingReel,
+  existingDealCodes = [],
   onRequireAuth,
   onPublished,
   onCancel,
@@ -64,6 +67,7 @@ export function PublishModal({
   const [coverImageUrl, setCoverImageUrl] = useState(editingReel?.posterUrl || '');
   const [productImageUrl, setProductImageUrl] = useState(editingReel?.productImage || '');
   const productTitle = editingReel?.productTitle || '';
+  const [productName, setProductName] = useState(editingReel?.productName || '');
   const [productUrl, setProductUrl] = useState(editingReel?.productUrl || '');
   const [promoCode, setPromoCode] = useState(editingReel?.promoCode || '');
   const [country, setCountry] = useState(editingReel?.country || 'GLOBAL');
@@ -107,6 +111,10 @@ export function PublishModal({
   };
 
   const verification = useMemo(() => verifyOfferLink(productUrl), [productUrl]);
+  const autoExtractedProductName = useMemo(
+    () => extractProductNameFromUrl(productUrl),
+    [productUrl]
+  );
   const parsedVideoPreview = useMemo(() => parseVideoUrl(videoUrl), [videoUrl]);
   const availableCities = useMemo(() => getCitiesByCountry(country), [country]);
   const availableNeighborhoods = useMemo(
@@ -317,7 +325,8 @@ export function PublishModal({
 
     const cleanCaption = caption.trim().slice(0, 400);
     const cleanProductTitle = productTitle.trim().slice(0, 80);
-    const hasOffer = Boolean(safeOfferUrl || cleanProductTitle);
+    const cleanProductName = productName.trim().slice(0, 80);
+    const hasOffer = Boolean(safeOfferUrl || cleanProductTitle || cleanProductName);
 
     const resolvedCoverUrl =
       coverImageUrl.trim() ||
@@ -370,6 +379,7 @@ export function PublishModal({
           posterUrl: resolvedCoverUrl,
           productImage: resolvedProductImageUrl,
           productTitle: cleanProductTitle,
+          productName: cleanProductName,
           productUrl: safeOfferUrl,
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
           country,
@@ -397,6 +407,7 @@ export function PublishModal({
         }
         onToast(lang === 'ar' ? 'تم تحديث الفيديو بنجاح' : 'Video updated successfully');
       } else {
+        const autoDealCode = await allocateNextDealCode(existingDealCodes);
         const payload: Omit<ReelPost, 'id'> = {
           authorId: user.uid,
           authorName: user.displayName,
@@ -414,8 +425,10 @@ export function PublishModal({
             country !== 'GLOBAL' && city !== 'ALL' && neighborhood !== 'ALL' ? neighborhood : '',
           category: '',
           productTitle: cleanProductTitle,
+          ...(cleanProductName ? { productName: cleanProductName } : {}),
           productImage: resolvedProductImageUrl,
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
+          dealCode: autoDealCode,
           productUrl: safeOfferUrl,
           linkType: hasOffer ? verification.category : 'unverified',
           isVerifiedLink: hasOffer ? verification.isVerified : false,
@@ -426,6 +439,7 @@ export function PublishModal({
           savesCount: 0,
           viewsCount: 1,
           clicks: 0,
+          clicksByCountry: {},
           clickLimit: 10,
           bannerActive: true,
           freeClicksRemaining: 0,
@@ -893,6 +907,33 @@ export function PublishModal({
                         </>
                       )}
                     </div>
+                  )}
+                </div>
+
+                {/* 1b. Product Name (optional override) */}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-400">
+                    {lang === 'ar' ? 'اسم المنتج (اختياري)' : 'Product Name (optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={productName}
+                    onChange={(e) => setProductName(e.target.value)}
+                    placeholder={
+                      autoExtractedProductName ||
+                      (lang === 'ar'
+                        ? 'يُستخرج تلقائياً من الرابط إن تُرك فارغاً'
+                        : 'Auto-extracted from URL if left empty')
+                    }
+                    className="w-full min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
+                  />
+                  {!productName.trim() && autoExtractedProductName && (
+                    <p className="text-[10px] text-zinc-400 truncate">
+                      {lang === 'ar'
+                        ? `الاسم المستخرج تلقائياً: ${autoExtractedProductName}`
+                        : `Auto-detected: ${autoExtractedProductName}`}
+                    </p>
                   )}
                 </div>
 

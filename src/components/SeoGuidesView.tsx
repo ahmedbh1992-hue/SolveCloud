@@ -97,7 +97,7 @@ export function SeoGuidesView({
         (lang === 'ar' ? selectedGuide.metaDescriptionAr : selectedGuide.metaDescriptionEn) ||
         getGuideExcerpt(selectedGuide).slice(0, 155);
       updateDocumentSeo({
-        title: `${docTitle} | SolveReels`,
+        title: `${docTitle} | ${t.brand}`,
         description,
         type: 'article',
         jsonLd: {
@@ -115,8 +115,8 @@ export function SeoGuidesView({
       updateDocumentSeo({
         title:
           lang === 'ar'
-            ? 'شروحات SEO ودليل صنّاع المحتوى | SolveReels'
-            : 'SEO Guides & Creator Playbook | SolveReels',
+            ? `شروحات SEO ودليل صنّاع المحتوى | ${t.brand}`
+            : `SEO Guides & Creator Playbook | ${t.brand}`,
         description: t.seoSubtitle,
         type: 'website',
       });
@@ -195,7 +195,7 @@ export function SeoGuidesView({
         city: cleanCity,
         area: cleanArea,
         authorId: user?.uid || '',
-        authorName: user?.displayName || user?.username || 'SolveReels',
+        authorName: user?.displayName || user?.username || t.brand,
         createdAt: now,
         titleAr: cleanTitle,
         titleEn: cleanTitle,
@@ -483,7 +483,7 @@ export function SeoGuidesView({
 
         {/* Legal Footer Links */}
         <footer className="pt-8 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-400">
-          <span>© 2026 SolveReels</span>
+          <span>© 2026 {t.brand}</span>
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"

@@ -237,3 +237,144 @@ export function getLinkCategoryLabel(category: LinkCategory, lang: 'ar' | 'en'):
   };
   return map[category]?.[lang] ?? map.website[lang];
 }
+
+const IGNORED_URL_SEGMENTS = new Set([
+  'dp', 'gp', 'product', 'products', 'item', 'items', 'itm', 'p', 'pd', 'pr', 's',
+  'shop', 'store', 'offer', 'offers', 'deal', 'deals', 'buy', 'checkout', 'cart',
+  'ref', 'watch', 'shorts', 'embed', 'live', 'video', 'videos', 'reel', 'reels',
+  'share', 'l', 'link', 'go', 'redirect', 'click', 'track', 'index', 'home',
+  'category', 'categories', 'collections', 'collection', 'catalog', 'listing',
+  'en', 'ar', 'fr', 'es', 'de', 'it', 'pt', 'tr', 'ru', 'us', 'uk', 'ca', 'au',
+  'ma', 'ae', 'sa', 'eg', 'dz', 'tn', 'www', 'm', 'api', 'v1', 'v2', 'web', 'app',
+]);
+
+const PRODUCT_QUERY_KEYS = ['title', 'product', 'name', 'item', 'q', 'keyword', 'query'];
+
+function cleanSlugToTitle(raw: string): string {
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+
+  const withoutExt = decoded.replace(/\.(html?|php|aspx?|jsp|cgi)$/i, '');
+  const normalized = withoutExt
+    .replace(/[-_+]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (normalized.length < 3) return '';
+  if (IGNORED_URL_SEGMENTS.has(normalized.toLowerCase())) return '';
+  // Reject pure numbers, hex strings, or opaque ID tokens (e.g. B0CHX1W1XY, 100500123456)
+  if (/^[\d\s.,/-]+$/.test(normalized)) return '';
+  if (!/\s/.test(normalized)) {
+    if (/^[a-z0-9]{10,}$/i.test(normalized) && /\d/.test(normalized)) return '';
+    if (/^b0[a-z0-9]{8}$/i.test(normalized)) return '';
+  }
+
+  // Keep Arabic or mixed-case slugs readable; Title-Case plain lowercase Latin slugs
+  const hasArabic = /[\u0600-\u06FF]/.test(normalized);
+  const isAllLowerLatin = !hasArabic && normalized === normalized.toLowerCase();
+  const formatted = isAllLowerLatin
+    ? normalized
+        .split(' ')
+        .map((w) => (w.length > 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+        .join(' ')
+    : normalized;
+
+  return formatted.slice(0, 64).trim();
+}
+
+/**
+ * Extracts a human-readable product name from an offer URL's slug or query title.
+ * Returns '' for video IDs (YouTube/Shorts), pure numeric IDs, or invalid URLs.
+ */
+export function extractProductNameFromUrl(rawUrl: string): string {
+  const safeUrl = sanitizeExternalUrl(rawUrl);
+  if (!safeUrl) return '';
+
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^(www\.|m\.)/, '');
+
+    // Never treat YouTube/TikTok/Vimeo video URLs as product names
+    if (
+      host === 'youtube.com' ||
+      host === 'youtu.be' ||
+      host === 'youtube-nocookie.com' ||
+      host === 'vimeo.com'
+    ) {
+      return '';
+    }
+
+    // 1. Prefer explicit descriptive query params when present (e.g. ?title=iPhone+16+Pro)
+    for (const key of PRODUCT_QUERY_KEYS) {
+      const value = parsed.searchParams.get(key);
+      if (value) {
+        const cleaned = cleanSlugToTitle(value);
+        if (cleaned) return cleaned;
+      }
+    }
+
+    // 2. Inspect path segments (e.g. /Apple-iPhone-16/dp/B0..., /products/wireless-headphones)
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const candidates: string[] = [];
+
+    for (const seg of segments) {
+      const lower = seg.toLowerCase();
+      if (IGNORED_URL_SEGMENTS.has(lower)) continue;
+      if (/^ref=/i.test(lower)) continue;
+      if (/^[a-z]{2}-[a-z]{2}$/i.test(lower)) continue; // locale segment like en-us
+      const cleaned = cleanSlugToTitle(seg);
+      if (cleaned) candidates.push(cleaned);
+    }
+
+    if (candidates.length === 0) return '';
+
+    // Pick the most descriptive candidate (prefers multi-word slugs, then longest clean segment)
+    candidates.sort((a, b) => {
+      const aWords = a.split(' ').length;
+      const bWords = b.split(' ').length;
+      if (bWords !== aWords) return bWords - aWords;
+      return b.length - a.length;
+    });
+
+    return candidates[0];
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Resolves the display product name with priority:
+ * 1. Explicit manual productName (from optional field in Publish)
+ * 2. Auto-extracted name from offer URL (productUrl)
+ * 3. Reel productTitle
+ * 4. Reel caption
+ * 5. Fallback string
+ */
+export function resolveReelProductName(
+  reel: {
+    productName?: string;
+    productUrl?: string;
+    productTitle?: string;
+    caption?: string;
+  },
+  fallback = ''
+): string {
+  const manual = (reel.productName || '').trim();
+  if (manual) return manual;
+
+  const extracted = extractProductNameFromUrl(reel.productUrl || '');
+  if (extracted) return extracted;
+
+  const title = (reel.productTitle || '').trim();
+  if (title) return title;
+
+  const caption = (reel.caption || '').trim();
+  if (caption) return caption;
+
+  return fallback;
+}
+

@@ -47,6 +47,12 @@ import { formatCompactNumber } from '../lib/i18n';
 import { sanitizeExternalUrl } from '../lib/linkVerifier';
 import { listStoredUsers, updateStoredUserAdminFields } from '../services/authService';
 import { getReelClickLimit, getReelClicks, isBannerActive } from '../lib/reelStatus';
+import {
+  formatDealCode,
+  isDealCodeTaken,
+  normalizeDealCode,
+  parseDealSearchQuery,
+} from '../lib/dealCode';
 import { buildYouTubeIframeSrc, getReelMediaInfo } from '../lib/videoUrl';
 import {
   OWNER_UID,
@@ -98,6 +104,7 @@ export function AdminPanel({
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
+  const [dealCodeDrafts, setDealCodeDrafts] = useState<Record<string, string>>({});
   const [busyReelId, setBusyReelId] = useState<string | null>(null);
   const [reelSearch, setReelSearch] = useState('');
   const [previewReelId, setPreviewReelId] = useState<string | null>(null);
@@ -221,7 +228,12 @@ export function AdminPanel({
   const filteredReels = useMemo(() => {
     const q = reelSearch.trim().toLowerCase();
     if (!q) return publishedReels;
+    const parsedCode = parseDealSearchQuery(reelSearch);
     return publishedReels.filter((r) => {
+      const cleanCode = normalizeDealCode(r.dealCode);
+      if (parsedCode && cleanCode && (cleanCode === parsedCode || cleanCode.includes(parsedCode))) {
+        return true;
+      }
       const docEmail =
         typeof (r as { authorEmail?: string }).authorEmail === 'string'
           ? (r as { authorEmail?: string }).authorEmail!.toLowerCase()
@@ -229,6 +241,8 @@ export function AdminPanel({
       const mappedEmail = userEmailByUid.get(r.authorId) || '';
       return (
         r.id.toLowerCase().includes(q) ||
+        (cleanCode && `#${cleanCode}`.includes(q)) ||
+        (cleanCode && `deal-${cleanCode}`.includes(q)) ||
         (r.productTitle || '').toLowerCase().includes(q) ||
         (r.caption || '').toLowerCase().includes(q) ||
         (r.productUrl || '').toLowerCase().includes(q) ||
@@ -255,6 +269,46 @@ export function AdminPanel({
   );
 
   if (!open) return null;
+
+  const handleSaveDealCode = async (reel: ReelPost) => {
+    const raw = dealCodeDrafts[reel.id] ?? normalizeDealCode(reel.dealCode);
+    const clean = normalizeDealCode(raw);
+    if (!clean) {
+      onToast(
+        lang === 'ar'
+          ? 'أدخل رقماً صحيحاً لكود العرض (مثال: 101)'
+          : 'Enter a valid numeric deal code (e.g. 101)',
+        'error'
+      );
+      return;
+    }
+    if (isDealCodeTaken(clean, reels, reel.id)) {
+      onToast(
+        lang === 'ar'
+          ? `الكود #${clean} مستخدم بالفعل في عرض آخر`
+          : `Code #${clean} is already used by another deal`,
+        'error'
+      );
+      return;
+    }
+    setBusyReelId(reel.id);
+    try {
+      onUpdateReel(reel.id, { dealCode: clean });
+      if (!reel.isShowcase && !reel.isLocal) {
+        await updateDoc(doc(db, 'reels', reel.id), { dealCode: clean }).catch((err) =>
+          handleFirestoreError(err, OperationType.UPDATE, `reels/${reel.id}`)
+        );
+      }
+      setDealCodeDrafts((prev) => ({ ...prev, [reel.id]: clean }));
+      onToast(
+        lang === 'ar'
+          ? `تم تحديث رقم العرض إلى #${clean}`
+          : `Deal code updated to #${clean}`
+      );
+    } finally {
+      setBusyReelId(null);
+    }
+  };
 
   const handleSaveClickLimit = async (reel: ReelPost) => {
     const raw = limitDrafts[reel.id] ?? String(getReelClickLimit(reel));
@@ -858,6 +912,14 @@ export function AdminPanel({
 
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
+                            {formatDealCode(r.dealCode) && (
+                              <span
+                                dir="ltr"
+                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-[10px] font-bold text-rose-200 font-mono tabular-nums leading-none"
+                              >
+                                {formatDealCode(r.dealCode)}
+                              </span>
+                            )}
                             <p className="text-sm font-semibold text-white truncate max-w-[240px]">
                               {r.productTitle ||
                                 r.caption ||
@@ -951,31 +1013,61 @@ export function AdminPanel({
                         </div>
                       </div>
 
-                      {/* Admin Banner Click Limit Controls */}
+                      {/* Admin Deal Code & Banner Click Limit Controls */}
                       <div className="pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <label className="text-[11px] text-zinc-400 whitespace-nowrap">
-                            {lang === 'ar' ? 'حد النقرات:' : 'Click limit:'}
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            dir="ltr"
-                            value={draftVal}
-                            onChange={(e) =>
-                              setLimitDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
-                            }
-                            className="w-20 h-9 bg-white/[0.05] border border-white/10 rounded-xl px-2.5 text-xs text-white font-mono tabular-nums focus:outline-none focus:border-emerald-400/50"
-                          />
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleSaveClickLimit(r)}
-                            className="h-9 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-200 inline-flex items-center gap-1 transition-colors disabled:opacity-50 whitespace-nowrap"
-                          >
-                            <Save className="w-3.5 h-3.5 shrink-0" />
-                            <span>{lang === 'ar' ? 'حفظ' : 'Save'}</span>
-                          </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <label className="text-[11px] text-zinc-400 whitespace-nowrap">
+                              {lang === 'ar' ? 'رقم العرض:' : 'Code:'}
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              dir="ltr"
+                              value={dealCodeDrafts[r.id] ?? normalizeDealCode(r.dealCode)}
+                              onChange={(e) =>
+                                setDealCodeDrafts((prev) => ({
+                                  ...prev,
+                                  [r.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="101"
+                              className="w-16 h-9 bg-white/[0.05] border border-white/10 rounded-xl px-2 text-xs text-rose-200 font-mono tabular-nums focus:outline-none focus:border-rose-400/50"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleSaveDealCode(r)}
+                              title={lang === 'ar' ? 'حفظ رقم العرض' : 'Save deal code'}
+                              className="h-9 px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-xs font-semibold text-rose-200 inline-flex items-center gap-1 transition-colors disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <Save className="w-3.5 h-3.5 shrink-0" />
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <label className="text-[11px] text-zinc-400 whitespace-nowrap">
+                              {lang === 'ar' ? 'حد النقرات:' : 'Click limit:'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              dir="ltr"
+                              value={draftVal}
+                              onChange={(e) =>
+                                setLimitDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                              }
+                              className="w-20 h-9 bg-white/[0.05] border border-white/10 rounded-xl px-2.5 text-xs text-white font-mono tabular-nums focus:outline-none focus:border-emerald-400/50"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleSaveClickLimit(r)}
+                              className="h-9 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-200 inline-flex items-center gap-1 transition-colors disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <Save className="w-3.5 h-3.5 shrink-0" />
+                              <span>{lang === 'ar' ? 'حفظ' : 'Save'}</span>
+                            </button>
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-2">
@@ -1043,7 +1135,9 @@ export function AdminPanel({
                       <div className="min-w-0 flex-1 space-y-1">
                         <p className="text-sm font-semibold text-white truncate">{title}</p>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
-                          <span className="truncate">{g.authorName || 'SolveReels'}</span>
+                          <span className="truncate">
+                            {g.authorName || (lang === 'ar' ? 'همزات وصفقات' : 'HotDeals')}
+                          </span>
                           <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[11px]">
                             <Eye className="w-3.5 h-3.5 text-zinc-500" />
                             {formatCompactNumber(g.viewsCount || 0)}

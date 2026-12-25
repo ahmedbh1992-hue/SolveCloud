@@ -78,6 +78,7 @@ import {
   normalizeUserRole,
 } from '../lib/roles';
 import { updateStoredUserAdminFields } from '../services/authService';
+import { formatDealCode, normalizeDealCode } from '../lib/dealCode';
 
 interface ProfileViewProps {
   lang: Language;
@@ -91,6 +92,7 @@ interface ProfileViewProps {
   onUpdateUserProfile: (updates: Partial<UserProfile>) => Promise<void>;
   onEditReel: (reel: ReelPost) => void;
   onToggleReelStatus: (reel: ReelPost) => void;
+  onUpdateDealCode?: (reel: ReelPost, rawCode: string) => Promise<boolean>;
   onDeleteReelLocal: (reelId: string) => void;
   onOpenReelInFeed: (reelId: string) => void;
   onClearPublicProfile: () => void;
@@ -118,6 +120,7 @@ export function ProfileView({
   onUpdateUserProfile,
   onEditReel,
   onToggleReelStatus,
+  onUpdateDealCode,
   onDeleteReelLocal,
   onOpenReelInFeed,
   onClearPublicProfile,
@@ -149,6 +152,8 @@ export function ProfileView({
   // Public profile lookup (?profile=username)
   const [publicProfile, setPublicProfile] = useState<UserProfile | null>(null);
   const [busyRoleUid, setBusyRoleUid] = useState<string | null>(null);
+  const [dealCodeDrafts, setDealCodeDrafts] = useState<Record<string, string>>({});
+  const [savingCodeId, setSavingCodeId] = useState<string | null>(null);
 
   // Wallet withdrawal state
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
@@ -329,7 +334,7 @@ export function ProfileView({
     const shareUrl = `${window.location.origin}/?profile=${encodeURIComponent(username)}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: `SolveReels · @${username}`, url: shareUrl });
+        await navigator.share({ title: `${t.brand} · @${username}`, url: shareUrl });
       } else {
         await navigator.clipboard.writeText(shareUrl);
       }
@@ -970,11 +975,21 @@ export function ProfileView({
                           />
                         </button>
                         <div className="min-w-0 flex-1 space-y-1.5 text-start">
-                          <h3 className="text-sm font-semibold text-white truncate">
-                            {r.productTitle ||
-                              r.caption ||
-                              (lang === 'ar' ? 'فيديو بدون عنوان' : 'Untitled video')}
-                          </h3>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {formatDealCode(r.dealCode) && (
+                              <span
+                                dir="ltr"
+                                className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-rose-500/15 border border-rose-400/35 text-[10px] font-bold text-rose-200 font-mono tabular-nums leading-none shrink-0"
+                              >
+                                {formatDealCode(r.dealCode)}
+                              </span>
+                            )}
+                            <h3 className="text-sm font-semibold text-white truncate">
+                              {r.productTitle ||
+                                r.caption ||
+                                (lang === 'ar' ? 'فيديو بدون عنوان' : 'Untitled video')}
+                            </h3>
+                          </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[10px] text-zinc-300 font-mono tabular-nums leading-none">
                               {formatCompactNumber(r.viewsCount)} {t.views}
@@ -983,6 +998,49 @@ export function ProfileView({
                               {clicksCount} / {clickLimit} {lang === 'ar' ? 'نقرة' : 'clicks'}
                             </span>
                           </div>
+                          {onUpdateDealCode && (
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              <span className="text-[10px] text-zinc-400 whitespace-nowrap">
+                                {lang === 'ar' ? 'كود العرض:' : 'Code:'}
+                              </span>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                dir="ltr"
+                                value={dealCodeDrafts[r.id] ?? normalizeDealCode(r.dealCode)}
+                                onChange={(e) =>
+                                  setDealCodeDrafts((prev) => ({
+                                    ...prev,
+                                    [r.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="101"
+                                className="w-16 h-7 bg-white/[0.05] border border-white/10 rounded-lg px-2 text-[11px] text-rose-200 font-mono tabular-nums focus:outline-none focus:border-rose-400/50"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingCodeId === r.id}
+                                onClick={async () => {
+                                  const raw = dealCodeDrafts[r.id] ?? normalizeDealCode(r.dealCode);
+                                  setSavingCodeId(r.id);
+                                  try {
+                                    const ok = await onUpdateDealCode(r, raw);
+                                    if (ok) {
+                                      setDealCodeDrafts((prev) => ({
+                                        ...prev,
+                                        [r.id]: normalizeDealCode(raw),
+                                      }));
+                                    }
+                                  } finally {
+                                    setSavingCodeId(null);
+                                  }
+                                }}
+                                className="h-7 px-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[10px] font-medium text-zinc-100 disabled:opacity-50 whitespace-nowrap"
+                              >
+                                {lang === 'ar' ? 'حفظ' : 'Save'}
+                              </button>
+                            </div>
+                          )}
                           <div className="flex flex-wrap items-center gap-1.5">
                             {paused ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300 font-medium leading-none tabular-nums">
@@ -1421,7 +1479,7 @@ export function ProfileView({
 
         {/* Legal Links */}
         <footer className="pt-6 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-500">
-          <span>© 2026 SolveReels</span>
+          <span>© 2026 {t.brand}</span>
           <div className="flex flex-wrap gap-4">
             <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:text-zinc-300">
               {t.legalPrivacy}

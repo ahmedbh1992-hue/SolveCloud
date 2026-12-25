@@ -11,6 +11,9 @@ interface TopBarProps {
   onChangeLocation: (next: LocationFilter) => void;
   onOpenSearch: () => void;
   floatingOverVideo?: boolean;
+  backToSearchCode?: string | null;
+  highlightSearch?: boolean;
+  showSearchHint?: boolean;
 }
 
 export function TopBar({
@@ -19,6 +22,9 @@ export function TopBar({
   onChangeLocation,
   onOpenSearch,
   floatingOverVideo = true,
+  backToSearchCode = null,
+  highlightSearch = false,
+  showSearchHint = false,
 }: TopBarProps) {
   const t = getTranslations(lang);
 
@@ -52,7 +58,15 @@ export function TopBar({
       {/* Brand mark on wider screens (hidden on narrow mobile so 3 selects never clip) */}
       <div className="hidden md:flex lg:hidden items-center shrink-0 me-1">
         <span className="text-base font-bold tracking-tight text-white whitespace-nowrap">
-          Solve<span className="text-rose-500">Reels</span>
+          {lang === 'ar' ? (
+            <>
+              همزات <span className="text-rose-500">وصفقات</span>
+            </>
+          ) : (
+            <>
+              Hot<span className="text-rose-500">Deals</span>
+            </>
+          )}
         </span>
       </div>
 
@@ -147,16 +161,54 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Search button only */}
-      <button
-        type="button"
-        onClick={onOpenSearch}
-        aria-label={t.search}
-        title={t.search}
-        className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 backdrop-blur-md text-zinc-100 transition-colors focus:outline-none focus:border-white/25"
-      >
-        <Search className="w-4 h-4" />
-      </button>
+      {/* Search / Back to search button */}
+      <div className="relative shrink-0">
+        {backToSearchCode && floatingOverVideo ? (
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label={lang === 'ar' ? 'العودة للبحث' : 'Back to search'}
+            title={lang === 'ar' ? 'العودة للبحث' : 'Back to search'}
+            className="h-9 sm:h-10 px-2.5 sm:px-3 shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 backdrop-blur-md text-rose-100 text-[11px] sm:text-xs font-semibold transition-colors focus:outline-none focus:border-rose-300/60"
+          >
+            <Search className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline whitespace-nowrap">
+              {lang === 'ar' ? 'عودة للبحث' : 'Search'}
+            </span>
+            <span dir="ltr" className="font-mono tabular-nums text-[10px] sm:text-[11px] text-rose-200">
+              #{backToSearchCode}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label={t.search}
+            title={t.search}
+            className={`h-9 w-9 sm:h-10 sm:w-10 shrink-0 flex items-center justify-center rounded-xl border backdrop-blur-md text-zinc-100 transition-colors focus:outline-none focus:border-white/25 ${
+              highlightSearch
+                ? 'bg-rose-500/20 border-rose-400/80 animate-search-hint'
+                : 'bg-white/[0.06] hover:bg-white/[0.1] border-white/10'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+        )}
+
+        {showSearchHint && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none select-none absolute top-full mt-1.5 end-0 z-40 px-2 py-1 rounded-lg bg-zinc-900/95 backdrop-blur-md border border-rose-400/40 text-[11px] font-semibold text-white whitespace-nowrap shadow-xl shadow-black/50"
+          >
+            <span
+              aria-hidden="true"
+              className="absolute -top-1 end-3 w-2 h-2 rotate-45 bg-zinc-900/95 border-l border-t border-rose-400/40"
+            />
+            <span>{lang === 'ar' ? 'اكتب الكود' : 'Enter code'}</span>
+          </div>
+        )}
+      </div>
     </header>
   );
 }
