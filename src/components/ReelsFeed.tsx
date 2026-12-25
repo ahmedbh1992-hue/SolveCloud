@@ -54,6 +54,7 @@ interface ReelsFeedProps {
   onCopyPromo: (code: string) => void;
   onOpenCreatorProfile: (username: string) => void;
   onRecordView: (reel: ReelPost) => void;
+  onVideoSwipe?: (reelId: string) => void;
   onResetCountryFilter: () => void;
   onContactAdminActivation?: (reel: ReelPost) => void;
   userPriceVotes?: Record<string, PriceVoteOption>;
@@ -75,6 +76,7 @@ export function ReelsFeed({
   onOpenProduct,
   onOpenCreatorProfile,
   onRecordView,
+  onVideoSwipe,
   onResetCountryFilter,
   onContactAdminActivation,
   userPriceVotes = {},
@@ -88,6 +90,8 @@ export function ReelsFeed({
   const ytInitialMuteRef = useRef<Record<string, boolean>>({});
   const ytUnstartedTimerRef = useRef<number | null>(null);
   const viewedIdsRef = useRef<Set<string>>(new Set());
+  const prevActiveReelIdRef = useRef<string | null>(null);
+  const skipNextSwipeCountRef = useRef(false);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(true);
@@ -215,6 +219,24 @@ export function ReelsFeed({
     };
   }, [activeReelId, activeReelHasPrice]);
 
+  // Report genuine user swipes between different reels (skip initial mount & programmatic jumps)
+  useEffect(() => {
+    if (!activeReelId) return;
+    if (skipNextSwipeCountRef.current) {
+      skipNextSwipeCountRef.current = false;
+      prevActiveReelIdRef.current = activeReelId;
+      return;
+    }
+    if (prevActiveReelIdRef.current === null) {
+      prevActiveReelIdRef.current = activeReelId;
+      return;
+    }
+    if (prevActiveReelIdRef.current !== activeReelId) {
+      prevActiveReelIdRef.current = activeReelId;
+      onVideoSwipe?.(activeReelId);
+    }
+  }, [activeReelId, onVideoSwipe]);
+
   // Jump immediately to focused reel (from search by code, deep link ?deal=ID/?code=105, or profile)
   useEffect(() => {
     if (!focusedReelId || !containerRef.current) return;
@@ -237,6 +259,8 @@ export function ReelsFeed({
         container.scrollTop = target.offsetTop;
         target.scrollIntoView({ behavior: 'auto', block: 'start' });
       }
+      skipNextSwipeCountRef.current = true;
+      prevActiveReelIdRef.current = focusedReelId;
       setActiveIndex(idx);
 
       if (targetReel && !viewedIdsRef.current.has(targetReel.id)) {

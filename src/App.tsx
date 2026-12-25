@@ -45,6 +45,10 @@ import {
   inferCountryFromBrowser,
   resolveSafeCountryCode,
 } from './lib/countries';
+import {
+  isBioSearchEntry,
+  recordVideoSwipeAndMaybeShowVignette,
+} from './lib/monetagVignette';
 import { getTranslations } from './lib/i18n';
 import { updateDocumentSeo } from './lib/seoHead';
 import {
@@ -184,32 +188,11 @@ export default function App() {
   const [locationFilter, setLocationFilter] = useState<LocationFilter>(DEFAULT_LOCATION_FILTER);
   const [searchOpen, setSearchOpen] = useState(false);
   const [lastSearchCode, setLastSearchCode] = useState<string | null>(null);
-  const [bioSearchPulse, setBioSearchPulse] = useState<boolean>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return (
-        params.get('search') === '1' ||
-        params.get('search') === 'true' ||
-        params.get('bio') === '1' ||
-        params.get('bio') === 'true'
-      );
-    } catch {
-      return false;
-    }
-  });
-  const [bioSearchHintVisible, setBioSearchHintVisible] = useState<boolean>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return (
-        params.get('search') === '1' ||
-        params.get('search') === 'true' ||
-        params.get('bio') === '1' ||
-        params.get('bio') === 'true'
-      );
-    } catch {
-      return false;
-    }
-  });
+  const bioEntryRef = useRef<boolean>(isBioSearchEntry());
+  const [bioSearchPulse, setBioSearchPulse] = useState<boolean>(() => bioEntryRef.current);
+  const [bioSearchHintVisible, setBioSearchHintVisible] = useState<boolean>(
+    () => bioEntryRef.current
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [activeEscrowChat, setActiveEscrowChat] = useState<EscrowChat | null>(null);
@@ -283,6 +266,11 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const clickCooldownRef = useRef<Record<string, number>>(readClickTimestamps());
   const sessionClickRef = useRef<Record<string, number>>({});
+  const vignetteGuardsRef = useRef({
+    isSearching: false,
+    isOfferSheetOpen: false,
+    isOtherModalOpen: false,
+  });
   const [userPriceVotes, setUserPriceVotes] = useState<Record<string, PriceVoteOption>>(
     () => readUserPriceVotes()
   );
@@ -932,6 +920,44 @@ export default function App() {
     }
   };
 
+  // Keep Monetag Vignette guard flags fresh without recreating observer callbacks
+  useEffect(() => {
+    vignetteGuardsRef.current = {
+      isSearching: searchOpen,
+      isOfferSheetOpen: Boolean(offerSheetReelId),
+      isOtherModalOpen: Boolean(
+        commentsReel ||
+          reportReel ||
+          adminOpen ||
+          activeEscrowChat ||
+          settingsOpen ||
+          legalDoc ||
+          productSheetReel ||
+          cartOpen
+      ),
+    };
+  }, [
+    searchOpen,
+    offerSheetReelId,
+    commentsReel,
+    reportReel,
+    adminOpen,
+    activeEscrowChat,
+    settingsOpen,
+    legalDoc,
+    productSheetReel,
+    cartOpen,
+  ]);
+
+  const handleVideoSwipe = useCallback(() => {
+    recordVideoSwipeAndMaybeShowVignette({
+      isBioEntry: bioEntryRef.current,
+      isSearching: vignetteGuardsRef.current.isSearching,
+      isOfferSheetOpen: vignetteGuardsRef.current.isOfferSheetOpen,
+      isOtherModalOpen: vignetteGuardsRef.current.isOtherModalOpen,
+    });
+  }, []);
+
   const handleRecordView = useCallback(
     async (reel: ReelPost) => {
       updateReelInState(reel.id, (r) => ({ ...r, viewsCount: (r.viewsCount || 0) + 1 }));
@@ -1125,6 +1151,7 @@ export default function App() {
                 onCopyPromo={handleCopyPromo}
                 onOpenCreatorProfile={handleOpenCreatorProfile}
                 onRecordView={handleRecordView}
+                onVideoSwipe={handleVideoSwipe}
                 onResetCountryFilter={() => setLocationFilter(DEFAULT_LOCATION_FILTER)}
                 onContactAdminActivation={handleContactAdminActivation}
                 userPriceVotes={userPriceVotes}
