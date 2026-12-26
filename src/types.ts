@@ -259,19 +259,27 @@ export interface ModeratorEntry {
   createdAt: number;
 }
 
+export type NotificationType =
+  | 'missing_video_link'
+  | 'missing_cover'
+  | 'review_link'
+  | 'update_details'
+  | 'custom';
+
 export interface UserNotification {
   id: string;
-  targetUserId: string;
-  targetUsername: string;
+  recipientUid: string;
+  recipientHandle: string;
   reelId: string;
-  dealCode?: string;
-  reelTitle?: string;
-  templateKey?: string;
+  type: NotificationType | string;
   title: string;
   message: string;
   read: boolean;
   createdAt: number;
-  readAt?: number;
+  actionUrl: string;
+  // Optional display metadata (and legacy read compatibility)
+  dealCode?: string;
+  reelTitle?: string;
   sentById?: string;
   sentByName?: string;
   isLocal?: boolean;

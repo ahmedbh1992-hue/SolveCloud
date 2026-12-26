@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Bell, Check, CheckCheck, ExternalLink, X } from 'lucide-react';
+import { Bell, Check, CheckCheck, Edit3, ExternalLink, X } from 'lucide-react';
 import type { Language, UserNotification } from '../types';
 import { formatDealCode } from '../lib/dealCode';
 import { formatNotificationTime } from '../services/notificationService';
@@ -12,6 +12,7 @@ interface NotificationsModalProps {
   onMarkRead: (notification: UserNotification) => void;
   onMarkAllRead: () => void;
   onOpenReel?: (reelId: string) => void;
+  onEditReelById?: (reelId: string) => void;
 }
 
 export function NotificationsModal({
@@ -22,6 +23,7 @@ export function NotificationsModal({
   onMarkRead,
   onMarkAllRead,
   onOpenReel,
+  onEditReelById,
 }: NotificationsModalProps) {
   useEffect(() => {
     if (!open) return;
@@ -35,6 +37,18 @@ export function NotificationsModal({
   if (!open) return null;
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const handleOpenTarget = (item: UserNotification, preferEdit: boolean) => {
+    if (!item.read) {
+      onMarkRead(item);
+    }
+    onClose();
+    if (preferEdit && onEditReelById && item.reelId) {
+      onEditReelById(item.reelId);
+    } else if (onOpenReel && item.reelId) {
+      onOpenReel(item.reelId);
+    }
+  };
 
   return (
     <div
@@ -72,9 +86,7 @@ export function NotificationsModal({
                 className="h-8 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-semibold text-emerald-200 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
               >
                 <CheckCheck className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">
-                  {lang === 'ar' ? 'تعليم الكل كمقروء' : 'Mark all read'}
-                </span>
+                <span>{lang === 'ar' ? 'تعليم الكل كمقروء' : 'Mark all as read'}</span>
               </button>
             )}
             <button
@@ -110,10 +122,11 @@ export function NotificationsModal({
               return (
                 <article
                   key={item.id}
-                  className={`rounded-2xl border p-3.5 space-y-2 transition-colors ${
+                  onClick={() => handleOpenTarget(item, Boolean(onEditReelById))}
+                  className={`cursor-pointer rounded-2xl border p-3.5 space-y-2 transition-colors ${
                     item.read
-                      ? 'bg-zinc-900/45 border-white/10'
-                      : 'bg-rose-500/[0.07] border-rose-400/35'
+                      ? 'bg-zinc-900/45 border-white/10 hover:border-white/20'
+                      : 'bg-rose-500/[0.07] border-rose-400/35 hover:border-rose-400/60'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -152,7 +165,10 @@ export function NotificationsModal({
                     {item.message}
                   </p>
 
-                  <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+                  <div
+                    className="pt-1 flex items-center justify-between gap-2 flex-wrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <div className="flex items-center gap-2">
                       {!item.read ? (
                         <button
@@ -171,19 +187,28 @@ export function NotificationsModal({
                       )}
                     </div>
 
-                    {onOpenReel && item.reelId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenReel(item.reelId);
-                        }}
-                        className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 transition-colors"
-                      >
-                        <ExternalLink className="w-3 h-3 shrink-0" />
-                        <span>{lang === 'ar' ? 'عرض المنشور' : 'View Post'}</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {onEditReelById && item.reelId && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenTarget(item, true)}
+                          className="h-7 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1 transition-colors"
+                        >
+                          <Edit3 className="w-3 h-3 shrink-0" />
+                          <span>{lang === 'ar' ? 'تعديل المنشور' : 'Edit Post'}</span>
+                        </button>
+                      )}
+                      {onOpenReel && item.reelId && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenTarget(item, false)}
+                          className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 transition-colors"
+                        >
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                          <span>{lang === 'ar' ? 'عرض' : 'View'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );

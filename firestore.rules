@@ -1,0 +1,101 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'ham.loumani@gmail.com' ||
+        request.auth.uid == 'admin_admin1' ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          getUserDoc().role in ['admin', 'owner', 'moderator']
+        )
+      );
+    }
+
+    function isNotificationRecipient() {
+      return isSignedIn() && (
+        resource.data.recipientUid == request.auth.uid ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          resource.data.recipientHandle is string &&
+          resource.data.recipientHandle.size() > 0 &&
+          getUserDoc().username is string &&
+          resource.data.recipientHandle == getUserDoc().username.lower()
+        )
+      );
+    }
+
+    function isValidNotificationCreate(data) {
+      return data.keys().hasAll([
+        'recipientUid',
+        'recipientHandle',
+        'reelId',
+        'type',
+        'title',
+        'message',
+        'read',
+        'createdAt',
+        'actionUrl'
+      ]) &&
+      data.keys().hasOnly([
+        'recipientUid',
+        'recipientHandle',
+        'reelId',
+        'type',
+        'title',
+        'message',
+        'read',
+        'createdAt',
+        'actionUrl',
+        'dealCode',
+        'reelTitle',
+        'sentById',
+        'sentByName'
+      ]) &&
+      data.recipientUid is string && data.recipientUid.size() <= 128 &&
+      data.recipientHandle is string && data.recipientHandle.size() <= 64 &&
+      data.reelId is string && data.reelId.size() > 0 && data.reelId.size() <= 128 &&
+      data.type is string && data.type.size() > 0 && data.type.size() <= 40 &&
+      data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
+      data.message is string && data.message.size() > 0 && data.message.size() <= 600 &&
+      data.read == false &&
+      data.createdAt is number &&
+      data.actionUrl is string && data.actionUrl.size() > 0 && data.actionUrl.size() <= 256 &&
+      (!('dealCode' in data) || (data.dealCode is string && data.dealCode.size() <= 32)) &&
+      (!('reelTitle' in data) || (data.reelTitle is string && data.reelTitle.size() <= 120)) &&
+      (!('sentById' in data) || (data.sentById is string && data.sentById.size() <= 128)) &&
+      (!('sentByName' in data) || (data.sentByName is string && data.sentByName.size() <= 80));
+    }
+
+    // In-app notifications collection:
+    // - Only admins can create or delete notifications.
+    // - Only the recipient (or an admin) can read their notifications.
+    // - Recipients can update ONLY the `read` field.
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || isNotificationRecipient());
+      allow list: if isAdmin() || isNotificationRecipient();
+      allow create: if isValidId(notificationId) && isAdmin() && isValidNotificationCreate(request.resource.data);
+      allow update: if isValidId(notificationId) && (
+        isAdmin() ||
+        (
+          isNotificationRecipient() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+          request.resource.data.read is bool
+        )
+      );
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+  }
+}

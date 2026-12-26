@@ -1,13 +1,21 @@
 import { addDoc, collection, doc, updateDoc } from 'firebase/firestore';
-import type { Language, UserNotification, UserProfile } from '../types';
+import type {
+  Language,
+  NotificationType,
+  UserNotification,
+  UserProfile,
+} from '../types';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { normalizeDealCode } from '../lib/dealCode';
 
 const LOCAL_NOTIFICATIONS_KEY = 'solvereels_notifications_v1';
 
 export interface NotificationTemplate {
-  key: string;
+  key: NotificationType;
   labelAr: string;
   labelEn: string;
+  shortAr: string;
+  shortEn: string;
   titleAr: string;
   titleEn: string;
   bodyAr: string;
@@ -19,39 +27,98 @@ export const NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
     key: 'missing_video_link',
     labelAr: 'لم تقم برفع فيديو ورابط',
     labelEn: 'Missing video & link',
-    titleAr: 'يرجى إكمال بيانات العرض',
-    titleEn: 'Please complete your offer',
-    bodyAr: 'لم تقم برفع فيديو ورابط صالح لهذا العرض. يرجى التعديل وإضافة الفيديو والرابط حتى يظهر بشكل سليم.',
-    bodyEn: 'You did not upload a video and valid link for this offer. Please edit the post to add both so it displays properly.',
+    shortAr: 'ينقص فيديو ورابط',
+    shortEn: 'Missing video & link',
+    titleAr: 'لم تقم برفع فيديو ورابط',
+    titleEn: 'Missing video & link',
+    bodyAr:
+      'لم تقم برفع فيديو ورابط صالح لهذا العرض. يرجى التعديل وإضافة الفيديو والرابط حتى يظهر بشكل سليم.',
+    bodyEn:
+      'You did not upload a video and valid link for this offer. Please edit the post to add both so it displays properly.',
   },
   {
     key: 'missing_cover',
     labelAr: 'الغلاف مفقود',
-    labelEn: 'Missing cover image',
-    titleAr: 'صورة الغلاف مفقودة',
-    titleEn: 'Cover image is missing',
-    bodyAr: 'صورة الغلاف غير متوفرة أو غير واضحة لهذا العرض. يرجى رفع صورة غلاف مناسبة لتحسين ظهور منشورك.',
-    bodyEn: 'The cover image is missing or unavailable for this offer. Please upload a clear cover image to improve visibility.',
+    labelEn: 'Missing cover',
+    shortAr: 'الغلاف مفقود',
+    shortEn: 'Missing cover',
+    titleAr: 'الغلاف مفقود',
+    titleEn: 'Missing cover',
+    bodyAr:
+      'صورة الغلاف غير متوفرة أو غير واضحة لهذا العرض. يرجى رفع صورة غلاف مناسبة لتحسين ظهور منشورك.',
+    bodyEn:
+      'The cover image is missing or unavailable for this offer. Please upload a clear cover image to improve visibility.',
   },
   {
-    key: 'link_needs_review',
+    key: 'review_link',
     labelAr: 'الرابط يحتاج مراجعة',
-    labelEn: 'Link needs review',
-    titleAr: 'الرابط يحتاج إلى مراجعة',
-    titleEn: 'Offer link needs review',
-    bodyAr: 'الرابط المرفق بهذا العرض يحتاج إلى مراجعة أو تحديث لأنه قد يكون معطلاً أو غير واضح. يرجى التأكد من صحته.',
-    bodyEn: 'The link attached to this offer needs review or updating as it may be broken or unclear. Please verify it.',
-  },
-  {
-    key: 'update_details',
-    labelAr: 'تحديث تفاصيل العرض',
-    labelEn: 'Update offer details',
-    titleAr: 'مراجعة تفاصيل المنشور',
-    titleEn: 'Please review post details',
-    bodyAr: 'يرجى مراجعة وتحديث عنوان أو وصف العرض ليكون أوضح للمشاهدين.',
-    bodyEn: 'Please review and update the title or description of this offer so it is clearer for viewers.',
+    labelEn: 'Review link',
+    shortAr: 'الرابط يحتاج مراجعة',
+    shortEn: 'Review link',
+    titleAr: 'الرابط يحتاج مراجعة',
+    titleEn: 'Review link',
+    bodyAr:
+      'الرابط المرفق بهذا العرض يحتاج إلى مراجعة أو تحديث لأنه قد يكون معطلاً أو غير واضح. يرجى التأكد من صحته.',
+    bodyEn:
+      'The link attached to this offer needs review or updating as it may be broken or unclear. Please verify it.',
   },
 ];
+
+export function getNotificationShortLabel(
+  notification: Pick<UserNotification, 'type' | 'title'>,
+  lang: Language
+): string {
+  const tpl = NOTIFICATION_TEMPLATES.find((t) => t.key === notification.type);
+  if (tpl) return lang === 'ar' ? tpl.shortAr : tpl.shortEn;
+  return notification.title || (lang === 'ar' ? 'يحتاج مراجعة' : 'Action needed');
+}
+
+export function buildNotificationActionUrl(reelId: string, dealCode?: string): string {
+  const cleanCode = normalizeDealCode(dealCode);
+  const params = new URLSearchParams();
+  if (cleanCode) params.set('deal', cleanCode);
+  if (reelId) params.set('reel', reelId);
+  params.set('action', 'edit');
+  return `/?${params.toString()}`;
+}
+
+/**
+ * Normalizes legacy notification records (targetUserId/targetUsername/templateKey)
+ * into the canonical schema (recipientUid, recipientHandle, type, actionUrl).
+ */
+export function normalizeNotificationDoc(
+  id: string,
+  raw: Record<string, unknown>
+): UserNotification {
+  const reelId = String(raw.reelId || '');
+  const dealCode = String(raw.dealCode || '');
+  const recipientUid = String(raw.recipientUid ?? raw.targetUserId ?? '').trim();
+  const recipientHandle = String(raw.recipientHandle ?? raw.targetUsername ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '');
+  const type = String(raw.type ?? raw.templateKey ?? 'custom').trim() || 'custom';
+  const actionUrl =
+    String(raw.actionUrl || '').trim() || buildNotificationActionUrl(reelId, dealCode);
+
+  return {
+    id,
+    recipientUid,
+    recipientHandle,
+    reelId,
+    type,
+    title: String(raw.title || ''),
+    message: String(raw.message || ''),
+    read: Boolean(raw.read),
+    createdAt: Number(raw.createdAt || 0),
+    actionUrl,
+    dealCode,
+    reelTitle: String(raw.reelTitle || ''),
+    sentById: String(raw.sentById || ''),
+    sentByName: String(raw.sentByName || ''),
+    isLocal: Boolean(raw.isLocal),
+  };
+}
 
 export function readLocalNotifications(): UserNotification[] {
   if (typeof window === 'undefined') return [];
@@ -60,10 +127,9 @@ export function readLocalNotifications(): UserNotification[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is UserNotification =>
-        Boolean(item && typeof item.id === 'string' && typeof item.message === 'string')
-    );
+    return parsed
+      .filter((item) => item && typeof item.id === 'string' && typeof item.message === 'string')
+      .map((item) => normalizeNotificationDoc(item.id, item as Record<string, unknown>));
   } catch {
     return [];
   }
@@ -89,7 +155,7 @@ export function mergeNotifications(
   for (const item of remote) {
     const existing = map.get(item.id);
     if (existing && existing.read && !item.read) {
-      map.set(item.id, { ...item, read: true, readAt: existing.readAt || Date.now() });
+      map.set(item.id, { ...item, read: true });
     } else {
       map.set(item.id, item);
     }
@@ -102,21 +168,22 @@ export function matchesUserNotification(
   user: Pick<UserProfile, 'uid' | 'username'> | null
 ): boolean {
   if (!user) return false;
-  if (notification.targetUserId && notification.targetUserId === user.uid) return true;
-  const targetHandle = (notification.targetUsername || '').trim().toLowerCase().replace(/^@/, '');
+  if (notification.recipientUid && notification.recipientUid === user.uid) return true;
+  const targetHandle = (notification.recipientHandle || '').trim().toLowerCase().replace(/^@/, '');
   const userHandle = (user.username || '').trim().toLowerCase().replace(/^@/, '');
   return Boolean(targetHandle && userHandle && targetHandle === userHandle);
 }
 
 export interface CreateNotificationInput {
-  targetUserId: string;
-  targetUsername: string;
+  recipientUid: string;
+  recipientHandle: string;
   reelId: string;
-  dealCode?: string;
-  reelTitle?: string;
-  templateKey?: string;
+  type: NotificationType | string;
   title: string;
   message: string;
+  actionUrl?: string;
+  dealCode?: string;
+  reelTitle?: string;
   sentById?: string;
   sentByName?: string;
 }
@@ -126,16 +193,19 @@ export async function createUserNotification(
 ): Promise<UserNotification> {
   const now = Date.now();
   const payload: Omit<UserNotification, 'id'> = {
-    targetUserId: (input.targetUserId || '').trim(),
-    targetUsername: (input.targetUsername || '').trim().toLowerCase().replace(/^@/, ''),
+    recipientUid: (input.recipientUid || '').trim(),
+    recipientHandle: (input.recipientHandle || '').trim().toLowerCase().replace(/^@/, ''),
     reelId: input.reelId,
-    dealCode: (input.dealCode || '').trim(),
-    reelTitle: (input.reelTitle || '').trim().slice(0, 120),
-    templateKey: (input.templateKey || 'custom').trim(),
+    type: (input.type || 'custom').trim(),
     title: input.title.trim().slice(0, 120),
     message: input.message.trim().slice(0, 600),
     read: false,
     createdAt: now,
+    actionUrl:
+      (input.actionUrl || '').trim() ||
+      buildNotificationActionUrl(input.reelId, input.dealCode),
+    dealCode: (input.dealCode || '').trim(),
+    reelTitle: (input.reelTitle || '').trim().slice(0, 120),
     sentById: input.sentById || '',
     sentByName: input.sentByName || 'Admin',
   };
@@ -159,9 +229,14 @@ export async function createUserNotification(
   }
 }
 
-export async function markNotificationAsRead(notification: UserNotification): Promise<UserNotification> {
-  const readAt = Date.now();
-  const updated: UserNotification = { ...notification, read: true, readAt };
+/**
+ * Updates ONLY the `read` field in Firestore to comply with strict security rules:
+ * users may only update `read` on their own notifications.
+ */
+export async function markNotificationAsRead(
+  notification: UserNotification
+): Promise<UserNotification> {
+  const updated: UserNotification = { ...notification, read: true };
 
   const localList = readLocalNotifications();
   const existsLocally = localList.some((n) => n.id === notification.id);
@@ -174,7 +249,6 @@ export async function markNotificationAsRead(notification: UserNotification): Pr
     try {
       await updateDoc(doc(db, 'notifications', notification.id), {
         read: true,
-        readAt,
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `notifications/${notification.id}`);
@@ -188,12 +262,11 @@ export async function markAllNotificationsAsRead(
 ): Promise<UserNotification[]> {
   const unread = items.filter((n) => !n.read);
   if (unread.length === 0) return items;
-  const readAt = Date.now();
   const unreadIds = new Set(unread.map((n) => n.id));
 
   const nextLocal = mergeNotifications(
     readLocalNotifications(),
-    unread.map((n) => ({ ...n, read: true, readAt }))
+    unread.map((n) => ({ ...n, read: true }))
   );
   writeLocalNotifications(nextLocal);
 
@@ -201,13 +274,13 @@ export async function markAllNotificationsAsRead(
     unread
       .filter((n) => !n.isLocal)
       .map((n) =>
-        updateDoc(doc(db, 'notifications', n.id), { read: true, readAt }).catch((err) =>
+        updateDoc(doc(db, 'notifications', n.id), { read: true }).catch((err) =>
           handleFirestoreError(err, OperationType.UPDATE, `notifications/${n.id}`)
         )
       )
   );
 
-  return items.map((n) => (unreadIds.has(n.id) ? { ...n, read: true, readAt } : n));
+  return items.map((n) => (unreadIds.has(n.id) ? { ...n, read: true } : n));
 }
 
 export function formatNotificationTime(ts: number, lang: Language): string {

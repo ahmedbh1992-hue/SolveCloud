@@ -60,10 +60,12 @@ import type {
   WithdrawalRequest,
 } from '../types';
 import {
+  getNotificationShortLabel,
   markAllNotificationsAsRead,
   markNotificationAsRead,
   matchesUserNotification,
   mergeNotifications,
+  normalizeNotificationDoc,
   readLocalNotifications,
 } from '../services/notificationService';
 import { NotificationsModal } from './NotificationsModal';
@@ -259,13 +261,12 @@ export function ProfileView({
     const userHandle = (user.username || '').trim().toLowerCase().replace(/^@/, '');
 
     const unsubByUid = onSnapshot(
-      query(collection(db, 'notifications'), where('targetUserId', '==', user.uid), limit(100)),
+      query(collection(db, 'notifications'), where('recipientUid', '==', user.uid), limit(100)),
       (snap) => {
         setRemoteNotifsByUid(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<UserNotification, 'id'>),
-          }))
+          snap.docs.map((d) =>
+            normalizeNotificationDoc(d.id, d.data() as Record<string, unknown>)
+          )
         );
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
@@ -275,15 +276,14 @@ export function ProfileView({
       ? onSnapshot(
           query(
             collection(db, 'notifications'),
-            where('targetUsername', '==', userHandle),
+            where('recipientHandle', '==', userHandle),
             limit(100)
           ),
           (snap) => {
             setRemoteNotifsByHandle(
-              snap.docs.map((d) => ({
-                id: d.id,
-                ...(d.data() as Omit<UserNotification, 'id'>),
-              }))
+              snap.docs.map((d) =>
+                normalizeNotificationDoc(d.id, d.data() as Record<string, unknown>)
+              )
             );
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
@@ -309,6 +309,26 @@ export function ProfileView({
     () => userNotifications.filter((n) => !n.read).length,
     [userNotifications]
   );
+
+  const unresolvedNotifByReelId = useMemo(() => {
+    const map: Record<string, UserNotification> = {};
+    for (const n of userNotifications) {
+      if (n.read || !n.reelId) continue;
+      if (!map[n.reelId] || (n.createdAt || 0) > (map[n.reelId].createdAt || 0)) {
+        map[n.reelId] = n;
+      }
+    }
+    return map;
+  }, [userNotifications]);
+
+  const handleEditReelById = (reelId: string) => {
+    const target = reels.find((item) => item.id === reelId);
+    if (target) {
+      onEditReel(target);
+    } else {
+      onOpenReelInFeed(reelId);
+    }
+  };
 
   const handleMarkNotificationRead = async (item: UserNotification) => {
     const updated = await markNotificationAsRead(item);
@@ -2010,11 +2030,28 @@ export function ProfileView({
                   const paused = isReelPaused(r);
                   const formattedCode = formatDealCode(r.dealCode);
                   const menuOpen = openMenuId === r.id;
+                  const unresolvedNotif = unresolvedNotifByReelId[r.id];
                   return (
                     <div
                       key={r.id}
                       className={`relative flex flex-col gap-1.5 ${menuOpen ? 'z-30' : 'z-0'}`}
                     >
+                      {unresolvedNotif && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditReel(r);
+                          }}
+                          title={unresolvedNotif.message}
+                          className="w-full px-2 py-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-[10px] font-semibold text-amber-200 flex items-center gap-1.5 text-start transition-colors"
+                        >
+                          <AlertCircle className="w-3 h-3 text-amber-300 shrink-0" />
+                          <span className="truncate flex-1">
+                            {getNotificationShortLabel(unresolvedNotif, lang)}
+                          </span>
+                        </button>
+                      )}
                       <div className="relative aspect-[3/4] w-full">
                         {/* Clickable poster & overlays layer (locked to uniform 3:4 frame) */}
                         <button
@@ -2759,6 +2796,7 @@ export function ProfileView({
         onMarkRead={handleMarkNotificationRead}
         onMarkAllRead={handleMarkAllNotificationsRead}
         onOpenReel={onOpenReelInFeed}
+        onEditReelById={handleEditReelById}
       />
     </div>
   );

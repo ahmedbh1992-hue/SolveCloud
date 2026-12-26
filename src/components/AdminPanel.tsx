@@ -52,9 +52,11 @@ import type {
 } from '../types';
 import {
   NOTIFICATION_TEMPLATES,
+  buildNotificationActionUrl,
   createUserNotification,
   formatNotificationTime,
   mergeNotifications,
+  normalizeNotificationDoc,
   readLocalNotifications,
 } from '../services/notificationService';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -203,10 +205,9 @@ export function AdminPanel({
       query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(200)),
       (snap) => {
         setRemoteNotifications(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<UserNotification, 'id'>),
-          }))
+          snap.docs.map((d) =>
+            normalizeNotificationDoc(d.id, d.data() as Record<string, unknown>)
+          )
         );
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
@@ -297,14 +298,15 @@ export function AdminPanel({
     try {
       const codeText = formatDealCode(notifyReel.dealCode) || '';
       const created = await createUserNotification({
-        targetUserId: notifyReel.authorId || '',
-        targetUsername: notifyReel.authorUsername || '',
+        recipientUid: notifyReel.authorId || '',
+        recipientHandle: notifyReel.authorUsername || '',
         reelId: notifyReel.id,
-        dealCode: codeText,
-        reelTitle: notifyReel.productTitle || notifyReel.caption || '',
-        templateKey: notifyTemplateKey,
+        type: notifyTemplateKey,
         title: cleanTitle,
         message: cleanMsg,
+        actionUrl: buildNotificationActionUrl(notifyReel.id, codeText),
+        dealCode: codeText,
+        reelTitle: notifyReel.productTitle || notifyReel.caption || '',
         sentById: user.uid,
         sentByName: user.displayName || user.username || 'Admin',
       });

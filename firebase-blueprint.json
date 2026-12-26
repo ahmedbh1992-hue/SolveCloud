@@ -1,0 +1,95 @@
+{
+  "entities": {
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification sent by an admin to a post author regarding a specific reel.",
+      "type": "object",
+      "properties": {
+        "recipientUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the recipient user."
+        },
+        "recipientHandle": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Normalized lowercase username handle without @."
+        },
+        "reelId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Target reel document ID."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "missing_video_link",
+            "missing_cover",
+            "review_link",
+            "custom"
+          ],
+          "maxLength": 40,
+          "description": "Notification template type."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Short notification title."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Notification message body."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has read this notification."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Epoch millisecond timestamp when created."
+        },
+        "actionUrl": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Deep-link path to open or edit the reel."
+        },
+        "dealCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "reelTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sentById": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sentByName": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "recipientUid",
+        "recipientHandle",
+        "reelId",
+        "type",
+        "title",
+        "message",
+        "read",
+        "createdAt",
+        "actionUrl"
+      ]
+    }
+  },
+  "firestore": {
+    "/notifications/{notificationId}": {
+      "schema": {
+        "$ref": "#/entities/Notification"
+      },
+      "description": "In-app admin-to-author notifications. Admin create/delete only; recipient read and update read field only."
+    }
+  }
+}
