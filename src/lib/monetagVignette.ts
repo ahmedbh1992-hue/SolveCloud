@@ -67,32 +67,56 @@ export function isVignetteBlocked(): boolean {
 }
 
 /**
- * Installs a capture-phase click listener on window BEFORE any third-party ad script
- * can intercept clicks on offer action buttons ([data-ad-bypass="true"]).
- * Stops immediate propagation so Monetag never sees the click, raises
- * window.__HD_BLOCK_VIGNETTE__ for 2.5s, and runs the element's registered handler directly
- * (while preserving native <a target="_blank"> navigation).
+ * Installs early capture-phase listeners on window BEFORE any third-party ad script
+ * can intercept clicks on offer actions ([data-ad-bypass="true"]), bottom navigation,
+ * promo banners ([data-offer-banner="true"]), or open dialogs ([role="dialog"]).
+ * - On [data-ad-bypass="true"]: blocks for 2.5s, calls stopImmediatePropagation() so Monetag
+ *   never sees the click, and executes the element's registered handler directly.
+ * - On nav / offer banner / dialog: raises window.__HD_BLOCK_VIGNETTE__ = true for 2.5s
+ *   on both pointerdown and click so no automatic Vignette can fire during interaction.
  */
 export function installVignetteBypassClickGuard(): void {
   if (bypassGuardInstalled || typeof window === 'undefined') return;
   bypassGuardInstalled = true;
 
-  const handleCaptureClick = (event: MouseEvent) => {
-    const rawTarget = event.target;
-    if (!(rawTarget instanceof Element)) return;
-    const bypassEl = rawTarget.closest('[data-ad-bypass="true"]');
-    if (!bypassEl) return;
+  const isProtectedRegion = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest(
+        '[data-ad-bypass="true"], [data-offer-banner="true"], [role="dialog"], nav'
+      )
+    );
+  };
 
-    blockVignetteTemporarily(DEFAULT_BYPASS_BLOCK_MS);
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-
-    const action = bypassActions.get(bypassEl);
-    if (action) {
-      action();
+  const handleCapturePointerDown = (event: PointerEvent) => {
+    if (isProtectedRegion(event.target)) {
+      blockVignetteTemporarily(DEFAULT_BYPASS_BLOCK_MS);
     }
   };
 
+  const handleCaptureClick = (event: MouseEvent) => {
+    const rawTarget = event.target;
+    if (!(rawTarget instanceof Element)) return;
+
+    const bypassEl = rawTarget.closest('[data-ad-bypass="true"]');
+    if (bypassEl) {
+      blockVignetteTemporarily(DEFAULT_BYPASS_BLOCK_MS);
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+
+      const action = bypassActions.get(bypassEl);
+      if (action) {
+        action();
+      }
+      return;
+    }
+
+    if (isProtectedRegion(rawTarget)) {
+      blockVignetteTemporarily(DEFAULT_BYPASS_BLOCK_MS);
+    }
+  };
+
+  window.addEventListener('pointerdown', handleCapturePointerDown, true);
   window.addEventListener('click', handleCaptureClick, true);
 }
 
@@ -306,10 +330,38 @@ export function injectVignetteScript(): boolean {
   return true;
 }
 
-export function recordVideoSwipeAndMaybeShowVignette(ctx: VignetteGuardContext): boolean {
-  const swipesCount = incrementVideoSwipesCount();
-  if (!shouldTriggerVignette(swipesCount, ctx)) {
+/**
+ * Single authoritative entry point for running Monetag Vignette (zone 12564007).
+ * Enforces window.__HD_BLOCK_VIGNETTE__, window.__HD_OFFER_SHEET_OPEN__, modal/search/bio guards,
+ * 90s initial delay (or first offer opened), 90s cooldown across storages, and 12-video swipe count.
+ */
+export function runVignetteIfAllowed(
+  ctx: VignetteGuardContext,
+  options: { countSwipe?: boolean } = {}
+): boolean {
+  if (!vignetteConfig.enabled) return false;
+  if (isVignetteBlocked()) return false;
+  if (ctx.isBioEntry || ctx.isSearching || ctx.isOfferSheetOpen || ctx.isOtherModalOpen) {
     return false;
   }
+
+  const now = ctx.now ?? Date.now();
+  const suppressUntil = readSuppressUntil();
+  if (suppressUntil > now) {
+    return false;
+  }
+
+  const swipesCount = options.countSwipe
+    ? incrementVideoSwipesCount()
+    : readVideoSwipesCount();
+
+  if (!shouldTriggerVignette(swipesCount, { ...ctx, now })) {
+    return false;
+  }
+
   return injectVignetteScript();
+}
+
+export function recordVideoSwipeAndMaybeShowVignette(ctx: VignetteGuardContext): boolean {
+  return runVignetteIfAllowed(ctx, { countSwipe: true });
 }

@@ -50,7 +50,7 @@ import {
   initVignetteSession,
   isBioSearchEntry,
   markFirstOfferSheetOpened,
-  recordVideoSwipeAndMaybeShowVignette,
+  runVignetteIfAllowed,
   setOfferSheetOpenFlag,
   suppressVignetteBriefly,
 } from './lib/monetagVignette';
@@ -1024,12 +1024,15 @@ export default function App() {
   ]);
 
   const handleVideoSwipe = useCallback(() => {
-    recordVideoSwipeAndMaybeShowVignette({
-      isBioEntry: bioEntryRef.current,
-      isSearching: vignetteGuardsRef.current.isSearching,
-      isOfferSheetOpen: vignetteGuardsRef.current.isOfferSheetOpen,
-      isOtherModalOpen: vignetteGuardsRef.current.isOtherModalOpen,
-    });
+    runVignetteIfAllowed(
+      {
+        isBioEntry: bioEntryRef.current,
+        isSearching: vignetteGuardsRef.current.isSearching,
+        isOfferSheetOpen: vignetteGuardsRef.current.isOfferSheetOpen,
+        isOtherModalOpen: vignetteGuardsRef.current.isOtherModalOpen,
+      },
+      { countSwipe: true }
+    );
   }, []);
 
   const handleRecordView = useCallback(

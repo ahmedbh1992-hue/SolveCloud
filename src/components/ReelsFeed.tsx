@@ -1014,6 +1014,7 @@ export function ReelsFeed({
                   <div
                     role="button"
                     tabIndex={0}
+                    data-offer-banner="true"
                     onClick={() => onOpenProduct(reel)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
