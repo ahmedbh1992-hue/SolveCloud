@@ -259,6 +259,24 @@ export interface ModeratorEntry {
   createdAt: number;
 }
 
+export interface UserNotification {
+  id: string;
+  targetUserId: string;
+  targetUsername: string;
+  reelId: string;
+  dealCode?: string;
+  reelTitle?: string;
+  templateKey?: string;
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt: number;
+  readAt?: number;
+  sentById?: string;
+  sentByName?: string;
+  isLocal?: boolean;
+}
+
 export type LegalDocType = 'privacy' | 'terms' | 'disclaimer' | 'earning_terms';
 
 export interface CountryOption {

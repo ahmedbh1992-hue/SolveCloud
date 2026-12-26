@@ -26,6 +26,9 @@ import {
   Clock,
   CheckCircle2,
   Copy,
+  Bell,
+  BellRing,
+  Send,
 } from 'lucide-react';
 import {
   collection,
@@ -44,8 +47,16 @@ import type {
   Language,
   ReelPost,
   SeoGuide,
+  UserNotification,
   UserProfile,
 } from '../types';
+import {
+  NOTIFICATION_TEMPLATES,
+  createUserNotification,
+  formatNotificationTime,
+  mergeNotifications,
+  readLocalNotifications,
+} from '../services/notificationService';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatCompactNumber } from '../lib/i18n';
 import { sanitizeExternalUrl } from '../lib/linkVerifier';
@@ -129,9 +140,18 @@ export function AdminPanel({
   const [confirmDeleteGuideId, setConfirmDeleteGuideId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  const [remoteNotifications, setRemoteNotifications] = useState<UserNotification[]>([]);
+  const [localNotifications, setLocalNotifications] = useState<UserNotification[]>([]);
+  const [notifyReel, setNotifyReel] = useState<ReelPost | null>(null);
+  const [notifyTemplateKey, setNotifyTemplateKey] = useState<string>('missing_video_link');
+  const [notifyTitle, setNotifyTitle] = useState('');
+  const [notifyMessage, setNotifyMessage] = useState('');
+  const [sendingNotify, setSendingNotify] = useState(false);
+
   useEffect(() => {
     if (!open) return;
     setLocalUsers(listStoredUsers());
+    setLocalNotifications(readLocalNotifications());
 
     const unsubEscrow = onSnapshot(
       query(collection(db, 'escrowChats'), orderBy('updatedAt', 'desc'), limit(100)),
@@ -179,18 +199,34 @@ export function AdminPanel({
       (err) => handleFirestoreError(err, OperationType.LIST, 'users')
     );
 
+    const unsubNotifications = onSnapshot(
+      query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(200)),
+      (snap) => {
+        setRemoteNotifications(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<UserNotification, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+    );
+
     return () => {
       unsubEscrow();
       unsubUsers();
+      unsubNotifications();
     };
   }, [open, lang]);
 
-  // Close preview modal first, then AdminPanel on Escape
+  // Close notify/preview modal first, then AdminPanel on Escape
   useEffect(() => {
     if (!open || selectedEscrow) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (previewReelId) {
+        if (notifyReel) {
+          setNotifyReel(null);
+        } else if (previewReelId) {
           setPreviewReelId(null);
         } else {
           onClose();
@@ -199,7 +235,94 @@ export function AdminPanel({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, selectedEscrow, previewReelId, onClose]);
+  }, [open, selectedEscrow, notifyReel, previewReelId, onClose]);
+
+  const allNotifications = useMemo(
+    () => mergeNotifications(remoteNotifications, localNotifications),
+    [remoteNotifications, localNotifications]
+  );
+
+  const notifiedByReelId = useMemo(() => {
+    const map: Record<string, { count: number; lastAt: number }> = {};
+    for (const n of allNotifications) {
+      if (!n.reelId) continue;
+      const prev = map[n.reelId];
+      if (!prev) {
+        map[n.reelId] = { count: 1, lastAt: n.createdAt || 0 };
+      } else {
+        map[n.reelId] = {
+          count: prev.count + 1,
+          lastAt: Math.max(prev.lastAt, n.createdAt || 0),
+        };
+      }
+    }
+    return map;
+  }, [allNotifications]);
+
+  const openNotifyModal = (reel: ReelPost) => {
+    const first = NOTIFICATION_TEMPLATES[0];
+    setNotifyReel(reel);
+    setNotifyTemplateKey(first.key);
+    setNotifyTitle(lang === 'ar' ? first.titleAr : first.titleEn);
+    setNotifyMessage(lang === 'ar' ? first.bodyAr : first.bodyEn);
+  };
+
+  const handleSelectNotifyTemplate = (key: string) => {
+    setNotifyTemplateKey(key);
+    if (key === 'custom') {
+      setNotifyTitle(lang === 'ar' ? 'تنبيه من الإدارة' : 'Admin Notice');
+      setNotifyMessage('');
+      return;
+    }
+    const tpl = NOTIFICATION_TEMPLATES.find((t) => t.key === key);
+    if (!tpl) return;
+    setNotifyTitle(lang === 'ar' ? tpl.titleAr : tpl.titleEn);
+    setNotifyMessage(lang === 'ar' ? tpl.bodyAr : tpl.bodyEn);
+  };
+
+  const handleSendNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifyReel || !user) return;
+    const cleanMsg = notifyMessage.trim();
+    const cleanTitle =
+      notifyTitle.trim() || (lang === 'ar' ? 'تنبيه من الإدارة' : 'Admin Notice');
+    if (!cleanMsg) {
+      onToast(
+        lang === 'ar' ? 'يرجى كتابة رسالة الإشعار أولاً' : 'Please enter a notification message',
+        'error'
+      );
+      return;
+    }
+    setSendingNotify(true);
+    try {
+      const codeText = formatDealCode(notifyReel.dealCode) || '';
+      const created = await createUserNotification({
+        targetUserId: notifyReel.authorId || '',
+        targetUsername: notifyReel.authorUsername || '',
+        reelId: notifyReel.id,
+        dealCode: codeText,
+        reelTitle: notifyReel.productTitle || notifyReel.caption || '',
+        templateKey: notifyTemplateKey,
+        title: cleanTitle,
+        message: cleanMsg,
+        sentById: user.uid,
+        sentByName: user.displayName || user.username || 'Admin',
+      });
+      setLocalNotifications((prev) => [created, ...prev.filter((x) => x.id !== created.id)]);
+      if (!created.isLocal) {
+        setRemoteNotifications((prev) => [created, ...prev.filter((x) => x.id !== created.id)]);
+      }
+      setNotifyReel(null);
+      onToast(
+        lang === 'ar'
+          ? `تم إرسال الإشعار إلى @${notifyReel.authorUsername}`
+          : `Notification sent to @${notifyReel.authorUsername}`,
+        'success'
+      );
+    } finally {
+      setSendingNotify(false);
+    }
+  };
 
   const { mergedUsers, orphanKeys, reelCountByUser } = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -1298,6 +1421,24 @@ export function AdminPanel({
                                 ? 'بانر متوقف'
                                 : 'Banner Paused'}
                             </span>
+                            {notifiedByReelId[r.id] && (
+                              <span
+                                title={
+                                  lang === 'ar'
+                                    ? `تم إرسال إشعار (${notifiedByReelId[r.id].count}) - ${formatNotificationTime(notifiedByReelId[r.id].lastAt, lang)}`
+                                    : `Notified (${notifiedByReelId[r.id].count}) - ${formatNotificationTime(notifiedByReelId[r.id].lastAt, lang)}`
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-sky-400/35 bg-sky-500/15 text-[10px] font-semibold text-sky-200 leading-none"
+                              >
+                                <BellRing className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {lang === 'ar' ? 'تم الإشعار' : 'Notified'}
+                                  {notifiedByReelId[r.id].count > 1
+                                    ? ` (${notifiedByReelId[r.id].count})`
+                                    : ''}
+                                </span>
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-zinc-400 truncate font-mono">
                             @{r.authorUsername}
@@ -1351,6 +1492,26 @@ export function AdminPanel({
                                 <Play className="w-3.5 h-3.5 shrink-0" />
                                 <span className="hidden sm:inline">
                                   {lang === 'ar' ? 'مشاهدة' : 'Watch'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openNotifyModal(r)}
+                                aria-label={lang === 'ar' ? 'إشعار المستخدم' : 'Notify User'}
+                                title={lang === 'ar' ? 'إرسال إشعار لصاحب المنشور' : 'Notify post author'}
+                                className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                                  notifiedByReelId[r.id]
+                                    ? 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-400/35 text-sky-200'
+                                    : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/35 text-amber-200'
+                                }`}
+                              >
+                                {notifiedByReelId[r.id] ? (
+                                  <BellRing className="w-3.5 h-3.5 shrink-0" />
+                                ) : (
+                                  <Bell className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                <span className="hidden sm:inline">
+                                  {lang === 'ar' ? 'إشعار' : 'Notify'}
                                 </span>
                               </button>
                               {(isActorOwner || !isOwnerAuthoredItem(r.authorId, r.authorUsername)) && (
@@ -1949,6 +2110,175 @@ export function AdminPanel({
           </div>
         );
       })()}
+
+      {/* Notify User Modal (Admin -> Post Author) */}
+      {notifyReel && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          onClick={() => !sendingNotify && setNotifyReel(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'ar' ? 'إشعار المستخدم' : 'Notify User'}
+        >
+          <form
+            onSubmit={handleSendNotification}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-zinc-950 border border-white/15 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90dvh]"
+          >
+            <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-300 flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-white truncate">
+                    {lang === 'ar' ? 'إشعار صاحب المنشور' : 'Notify Post Owner'}
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 font-mono truncate">
+                    @{notifyReel.authorUsername}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotifyReel(null)}
+                aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
+                className="h-8 w-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 overflow-y-auto">
+              {/* Attached deal code & title */}
+              <div className="rounded-2xl bg-white/[0.04] border border-white/10 px-3 py-2 flex items-center gap-2">
+                {formatDealCode(notifyReel.dealCode) && (
+                  <span
+                    dir="ltr"
+                    className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/35 text-[10px] font-bold text-rose-200 font-mono tabular-nums shrink-0"
+                  >
+                    {formatDealCode(notifyReel.dealCode)}
+                  </span>
+                )}
+                <p className="text-xs font-medium text-zinc-200 truncate">
+                  {notifyReel.productTitle ||
+                    notifyReel.caption ||
+                    (lang === 'ar' ? 'ريل بدون عنوان' : 'Untitled reel')}
+                </p>
+              </div>
+
+              {notifiedByReelId[notifyReel.id] && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/30 text-[11px] text-sky-200">
+                  <BellRing className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? `تم إرسال إشعار لهذا المنشور مسبقاً (${notifiedByReelId[notifyReel.id].count}) — ${formatNotificationTime(notifiedByReelId[notifyReel.id].lastAt, lang)}.`
+                      : `Already notified (${notifiedByReelId[notifyReel.id].count}x) — ${formatNotificationTime(notifiedByReelId[notifyReel.id].lastAt, lang)}.`}
+                  </span>
+                </div>
+              )}
+
+              {/* Ready-made templates */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-semibold text-zinc-400">
+                  {lang === 'ar' ? 'قوالب جاهزة:' : 'Quick templates:'}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {NOTIFICATION_TEMPLATES.map((tpl) => {
+                    const active = notifyTemplateKey === tpl.key;
+                    return (
+                      <button
+                        key={tpl.key}
+                        type="button"
+                        onClick={() => handleSelectNotifyTemplate(tpl.key)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'bg-amber-500/20 border-amber-400/50 text-amber-100'
+                            : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {lang === 'ar' ? tpl.labelAr : tpl.labelEn}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectNotifyTemplate('custom')}
+                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-colors ${
+                      notifyTemplateKey === 'custom'
+                        ? 'bg-rose-500/20 border-rose-400/50 text-rose-100'
+                        : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {lang === 'ar' ? 'رسالة مخصصة' : 'Custom'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Title */}
+              <div className="space-y-1">
+                <label className="block text-[11px] font-medium text-zinc-400">
+                  {lang === 'ar' ? 'عنوان الإشعار' : 'Notification title'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={notifyTitle}
+                  onChange={(e) => setNotifyTitle(e.target.value)}
+                  placeholder={lang === 'ar' ? 'عنوان مختصر' : 'Short title'}
+                  className="w-full h-9 bg-white/[0.05] border border-white/10 rounded-xl px-3 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400/50"
+                />
+              </div>
+
+              {/* Message body */}
+              <div className="space-y-1">
+                <label className="block text-[11px] font-medium text-zinc-400">
+                  {lang === 'ar' ? 'نص الرسالة' : 'Message'}
+                </label>
+                <textarea
+                  rows={4}
+                  maxLength={600}
+                  value={notifyMessage}
+                  onChange={(e) => setNotifyMessage(e.target.value)}
+                  placeholder={
+                    lang === 'ar'
+                      ? 'اكتب رسالة التنبيه لصاحب المنشور...'
+                      : 'Write a message for the post owner...'
+                  }
+                  className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400/50 resize-none leading-relaxed"
+                />
+              </div>
+            </div>
+
+            <div className="px-4 py-3 border-t border-white/10 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={sendingNotify}
+                onClick={() => setNotifyReel(null)}
+                className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-zinc-200 transition-colors disabled:opacity-50"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={sendingNotify}
+                className="h-9 px-4 rounded-xl bg-gradient-to-b from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-xs font-semibold text-zinc-950 inline-flex items-center gap-1.5 transition-all disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {sendingNotify
+                    ? lang === 'ar'
+                      ? 'جارٍ الإرسال...'
+                      : 'Sending...'
+                    : lang === 'ar'
+                    ? 'إرسال الإشعار'
+                    : 'Send Notification'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Live 3-Party Escrow Chat Modal (Admin mode) */}
       <EscrowChatModal

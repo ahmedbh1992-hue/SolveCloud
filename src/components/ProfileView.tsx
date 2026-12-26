@@ -34,6 +34,7 @@ import {
   ExternalLink,
   Tag,
   Search,
+  Bell,
 } from 'lucide-react';
 import {
   addDoc,
@@ -53,10 +54,19 @@ import type {
   LegalDocType,
   ReelPost,
   SeoGuide,
+  UserNotification,
   UserProfile,
   WithdrawalMethod,
   WithdrawalRequest,
 } from '../types';
+import {
+  markAllNotificationsAsRead,
+  markNotificationAsRead,
+  matchesUserNotification,
+  mergeNotifications,
+  readLocalNotifications,
+} from '../services/notificationService';
+import { NotificationsModal } from './NotificationsModal';
 import {
   db,
   handleFirestoreError,
@@ -182,6 +192,10 @@ export function ProfileView({
   const [myReelsQuery, setMyReelsQuery] = useState('');
   const [publicReelsQuery, setPublicReelsQuery] = useState('');
   const [resolvedCoverMap, setResolvedCoverMap] = useState<Record<string, boolean>>({});
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [remoteNotifsByUid, setRemoteNotifsByUid] = useState<UserNotification[]>([]);
+  const [remoteNotifsByHandle, setRemoteNotifsByHandle] = useState<UserNotification[]>([]);
+  const [localNotifs, setLocalNotifs] = useState<UserNotification[]>([]);
 
   useEffect(() => {
     setPublicTab('reels');
@@ -233,6 +247,92 @@ export function ProfileView({
       setEditPhoto(user.photoURL || '');
     }
   }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      setRemoteNotifsByUid([]);
+      setRemoteNotifsByHandle([]);
+      setLocalNotifs([]);
+      return;
+    }
+    setLocalNotifs(readLocalNotifications());
+    const userHandle = (user.username || '').trim().toLowerCase().replace(/^@/, '');
+
+    const unsubByUid = onSnapshot(
+      query(collection(db, 'notifications'), where('targetUserId', '==', user.uid), limit(100)),
+      (snap) => {
+        setRemoteNotifsByUid(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<UserNotification, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+    );
+
+    const unsubByHandle = userHandle
+      ? onSnapshot(
+          query(
+            collection(db, 'notifications'),
+            where('targetUsername', '==', userHandle),
+            limit(100)
+          ),
+          (snap) => {
+            setRemoteNotifsByHandle(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<UserNotification, 'id'>),
+              }))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+        )
+      : () => {};
+
+    return () => {
+      unsubByUid();
+      unsubByHandle();
+    };
+  }, [user?.uid, user?.username]);
+
+  const userNotifications = useMemo(() => {
+    if (!user) return [];
+    const merged = mergeNotifications(
+      [...remoteNotifsByUid, ...remoteNotifsByHandle],
+      localNotifs
+    );
+    return merged.filter((n) => matchesUserNotification(n, user));
+  }, [user, remoteNotifsByUid, remoteNotifsByHandle, localNotifs]);
+
+  const unreadNotificationsCount = useMemo(
+    () => userNotifications.filter((n) => !n.read).length,
+    [userNotifications]
+  );
+
+  const handleMarkNotificationRead = async (item: UserNotification) => {
+    const updated = await markNotificationAsRead(item);
+    setLocalNotifs((prev) => [updated, ...prev.filter((n) => n.id !== updated.id)]);
+    setRemoteNotifsByUid((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+    setRemoteNotifsByHandle((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    const updatedList = await markAllNotificationsAsRead(userNotifications);
+    const byId = new Map(updatedList.map((n) => [n.id, n]));
+    setLocalNotifs((prev) =>
+      mergeNotifications(
+        prev,
+        updatedList.filter((n) => n.read)
+      )
+    );
+    setRemoteNotifsByUid((prev) => prev.map((n) => byId.get(n.id) || n));
+    setRemoteNotifsByHandle((prev) => prev.map((n) => byId.get(n.id) || n));
+    onToast(
+      lang === 'ar' ? 'تم تعليم جميع الإشعارات كمقروءة' : 'All notifications marked as read',
+      'success'
+    );
+  };
 
   useEffect(() => {
     if (!isViewingOtherPublic || !publicUsername) {
@@ -1602,6 +1702,23 @@ export function ProfileView({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => {
+                setLocalNotifs(readLocalNotifications());
+                setNotificationsOpen(true);
+              }}
+              aria-label={lang === 'ar' ? 'الإشعارات' : 'Notifications'}
+              title={lang === 'ar' ? 'الإشعارات' : 'Notifications'}
+              className="relative h-7 w-7 flex items-center justify-center rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-zinc-200 transition-colors"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute -top-1 -end-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold font-mono tabular-nums flex items-center justify-center leading-none shadow-md shadow-rose-500/40">
+                  {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={onToggleLang}
               aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل إلى العربية'}
               title={lang === 'ar' ? 'English (EN)' : 'العربية (AR)'}
@@ -2633,6 +2750,16 @@ export function ProfileView({
           </div>
         </div>
       )}
+      {/* User Notifications Modal */}
+      <NotificationsModal
+        open={notificationsOpen}
+        lang={lang}
+        notifications={userNotifications}
+        onClose={() => setNotificationsOpen(false)}
+        onMarkRead={handleMarkNotificationRead}
+        onMarkAllRead={handleMarkAllNotificationsRead}
+        onOpenReel={onOpenReelInFeed}
+      />
     </div>
   );
 }
