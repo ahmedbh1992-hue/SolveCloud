@@ -25,7 +25,12 @@ import {
   uploadToCloudinary,
   type UploadProgressInfo,
 } from '../lib/cloudinary';
-import { extractProductNameFromUrl, sanitizeExternalUrl, verifyOfferLink } from '../lib/linkVerifier';
+import {
+  extractProductNameFromUrl,
+  isTrustedOfferDomain,
+  sanitizeExternalUrl,
+  verifyOfferLink,
+} from '../lib/linkVerifier';
 import { hasAdminAccess, isOwnerUser } from '../lib/roles';
 import { allocateNextDealCode } from '../lib/dealCode';
 import { isPureNumericPrice } from '../lib/price';
@@ -125,6 +130,16 @@ export function PublishModal({
     () => getNeighborhoodsByCity(country, city),
     [country, city]
   );
+  const isAdminPublisher = useMemo(
+    () => Boolean(user && (hasAdminAccess(user) || user.role === 'moderator')),
+    [user]
+  );
+  const previewSafeOfferUrl = useMemo(() => sanitizeExternalUrl(productUrl), [productUrl]);
+  const previewHasTrustedLink = useMemo(
+    () => !previewSafeOfferUrl || isTrustedOfferDomain(previewSafeOfferUrl),
+    [previewSafeOfferUrl]
+  );
+  const willSaveAsPending = Boolean(user && (!isAdminPublisher || !previewHasTrustedLink));
 
   if (!user) {
     return (
@@ -316,21 +331,15 @@ export function PublishModal({
     let safeOfferUrl = '';
     if (rawOffer) {
       const checked = sanitizeExternalUrl(rawOffer);
-      if (!checked) {
-        setErrorText(
-          lang === 'ar'
-            ? 'رابط العرض غير صالح. اتركه فارغاً أو أدخل رابطاً يبدأ بـ https://'
-            : 'Invalid offer URL. Leave it blank or enter a valid https:// URL.'
-        );
-        return;
-      }
-      safeOfferUrl = checked;
+      safeOfferUrl = checked || rawOffer;
     }
 
     const cleanCaption = caption.trim().slice(0, 400);
     const cleanProductTitle = productTitle.trim().slice(0, 80);
     const cleanProductName = productName.trim().slice(0, 80);
     const hasOffer = Boolean(safeOfferUrl || cleanProductTitle || cleanProductName);
+    const hasTrustedLink = !safeOfferUrl || isTrustedOfferDomain(safeOfferUrl);
+    const needsPendingReview = !isAdminPublisher || !hasTrustedLink;
 
     const resolvedCoverUrl =
       coverImageUrl.trim() ||
@@ -374,9 +383,29 @@ export function PublishModal({
           );
           return;
         }
+        const wasPending =
+          editingReel.moderationStatus === 'pending' || editingReel.status === 'pending';
+        const wasRejected =
+          editingReel.moderationStatus === 'rejected' || editingReel.status === 'rejected';
         const keepPaused =
           editingReel.status === 'paused' ||
           editingReel.isPaused === true;
+        const shouldStayPending = needsPendingReview || (wasPending && !isAdminPublisher);
+        const nextStatus: 'active' | 'paused' | 'pending' | 'rejected' = shouldStayPending
+          ? 'pending'
+          : wasRejected && !isAdminPublisher
+          ? 'rejected'
+          : keepPaused
+          ? 'paused'
+          : 'active';
+        const nextModerationStatus: 'pending' | 'approved' | 'rejected' =
+          nextStatus === 'pending'
+            ? 'pending'
+            : nextStatus === 'rejected'
+            ? 'rejected'
+            : 'approved';
+        const nextHidden = nextStatus === 'pending' || nextStatus === 'rejected';
+        const nextPaused = nextStatus !== 'active';
         const updates = {
           caption: cleanCaption,
           videoUrl: parsedVideo.videoUrl,
@@ -394,10 +423,13 @@ export function PublishModal({
             country !== 'GLOBAL' && city !== 'ALL' && neighborhood !== 'ALL' ? neighborhood : '',
           category: editingReel?.category || '',
           linkType: hasOffer ? verification.category : 'unverified',
-          isVerifiedLink: hasOffer ? verification.isVerified : false,
-          status: (keepPaused ? 'paused' : 'active') as 'active' | 'paused',
-          isPaused: keepPaused,
-          isBannerActive: !keepPaused,
+          isVerifiedLink: hasOffer ? verification.isVerified && hasTrustedLink : false,
+          status: nextStatus,
+          moderationStatus: nextModerationStatus,
+          isPaused: nextPaused,
+          isHidden: nextHidden,
+          isBannerActive: !nextPaused,
+          bannerActive: !nextPaused,
           ...shopFields,
         };
         if (editingReel.isLocal || editingReel.isShowcase) {
@@ -411,9 +443,20 @@ export function PublishModal({
             onPublished({ ...editingReel, ...updates, isLocal: true });
           }
         }
-        onToast(lang === 'ar' ? 'تم تحديث الفيديو بنجاح' : 'Video updated successfully');
+        onToast(
+          nextStatus === 'pending'
+            ? lang === 'ar'
+              ? 'تم حفظ التعديلات وإرسال العرض للمراجعة (Pending)'
+              : 'Changes saved and sent for admin review (Pending)'
+            : lang === 'ar'
+            ? 'تم تحديث الفيديو بنجاح'
+            : 'Video updated successfully',
+          nextStatus === 'pending' ? 'info' : 'success'
+        );
       } else {
         const autoDealCode = await allocateNextDealCode(existingDealCodes);
+        const initialStatus: 'active' | 'pending' = needsPendingReview ? 'pending' : 'active';
+        const initialModeration: 'approved' | 'pending' = needsPendingReview ? 'pending' : 'approved';
         const payload: Omit<ReelPost, 'id'> = {
           authorId: user.uid,
           authorName: user.displayName,
@@ -437,7 +480,7 @@ export function PublishModal({
           dealCode: autoDealCode,
           productUrl: safeOfferUrl,
           linkType: hasOffer ? verification.category : 'unverified',
-          isVerifiedLink: hasOffer ? verification.isVerified : false,
+          isVerifiedLink: hasOffer ? verification.isVerified && hasTrustedLink : false,
           ...shopFields,
           likesCount: 0,
           likedBy: [],
@@ -447,14 +490,15 @@ export function PublishModal({
           clicks: 0,
           clicksByCountry: {},
           clickLimit: 10,
-          bannerActive: true,
+          bannerActive: !needsPendingReview,
           freeClicksRemaining: 0,
           paidClicksRemaining: 0,
           clicksUsed: 0,
-          status: 'active',
-          isPaused: false,
-          isBannerActive: true,
-          isHidden: false,
+          status: initialStatus,
+          moderationStatus: initialModeration,
+          isPaused: needsPendingReview,
+          isBannerActive: !needsPendingReview,
+          isHidden: needsPendingReview,
           createdAt: Date.now(),
         };
         try {
@@ -466,9 +510,14 @@ export function PublishModal({
           onPublished({ id: localId, ...payload, isLocal: true });
         }
         onToast(
-          lang === 'ar'
+          needsPendingReview
+            ? lang === 'ar'
+              ? 'تم حفظ العرض بحالة قيد المراجعة (Pending) حتى يوافق الأدمن'
+              : 'Offer saved as Pending until Admin approves'
+            : lang === 'ar'
             ? `تم نشر إعلانك باسم @${user.username} بنجاح!`
-            : `Ad published as @${user.username}!`
+            : `Ad published as @${user.username}!`,
+          needsPendingReview ? 'info' : 'success'
         );
       }
     } finally {
@@ -885,7 +934,9 @@ export function PublishModal({
                     {t.productUrlLabel} ({lang === 'ar' ? 'اختياري' : 'optional'})
                   </label>
                   <input
-                    type="url"
+                    type="text"
+                    inputMode="url"
+                    autoComplete="off"
                     dir="ltr"
                     value={productUrl}
                     onChange={(e) => setProductUrl(e.target.value)}
@@ -893,8 +944,8 @@ export function PublishModal({
                     className="w-full min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
                   />
                   {productUrl.trim() && (
-                    <div className="flex items-center gap-1.5 text-xs pt-0.5">
-                      {verification.isVerified ? (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
+                      {verification.isVerified && previewHasTrustedLink ? (
                         <>
                           <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                           <span className="text-emerald-400 font-medium">
@@ -908,10 +959,26 @@ export function PublishModal({
                         <>
                           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                           <span className="text-amber-300">
-                            {lang === 'ar' ? verification.labelAr : verification.labelEn}
+                            {lang === 'ar'
+                              ? verification.hostname
+                                ? `رابط خارجي أو CPA (${verification.hostname})`
+                                : 'رابط خارجي مقبول للمراجعة'
+                              : verification.hostname
+                              ? `External / CPA link (${verification.hostname})`
+                              : 'External link accepted for review'}
                           </span>
                         </>
                       )}
+                    </div>
+                  )}
+                  {willSaveAsPending && (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 leading-snug">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>
+                        {lang === 'ar'
+                          ? 'سيُحفظ بحالة قيد المراجعة (Pending) حتى يوافق الأدمن.'
+                          : 'Will be saved as Pending until Admin approves.'}
+                      </span>
                     </div>
                   )}
                 </div>

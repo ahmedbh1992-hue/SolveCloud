@@ -619,7 +619,7 @@ export function OfferDetailsSheet({
             </div>
           ) : null}
 
-          <div className="grid grid-cols-2 gap-2 overflow-visible">
+          <div className={`grid gap-2 overflow-visible ${safeOfferUrl ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <button
               type="button"
               onClick={() => {
@@ -662,18 +662,7 @@ export function OfferDetailsSheet({
                   <span>{lang === 'ar' ? 'متوقف مؤقتاً' : 'Paused'}</span>
                 </button>
               )
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenShopProduct?.(reel);
-                }}
-                className="w-full h-11 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-white text-xs sm:text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all whitespace-nowrap"
-              >
-                <span>{lang === 'ar' ? 'عرض التفاصيل' : 'View Details'}</span>
-              </button>
-            )}
+            ) : null}
           </div>
 
           <p className="text-[10.5px] leading-tight text-zinc-400 text-center">

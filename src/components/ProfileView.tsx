@@ -77,6 +77,8 @@ import {
   getReelClickLimit,
   hasReachedClickLimit,
   isReelPaused,
+  isReelPending,
+  isReelRejected,
 } from '../lib/reelStatus';
 import {
   OWNER_UID,
@@ -88,7 +90,7 @@ import {
   normalizeUserRole,
 } from '../lib/roles';
 import { updateStoredUserAdminFields } from '../services/authService';
-import { formatDealCode, normalizeDealCode } from '../lib/dealCode';
+import { formatDealCode, normalizeDealCode, parseDealSearchQuery } from '../lib/dealCode';
 import { getDomainName, sanitizeExternalUrl } from '../lib/linkVerifier';
 import { getSafeSeoCoverUrl } from '../lib/seoCover';
 import { getReelCoverUrl } from '../lib/videoUrl';
@@ -177,9 +179,11 @@ export function ProfileView({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [publicTab, setPublicTab] = useState<'reels' | 'seo'>('reels');
   const [myReelsQuery, setMyReelsQuery] = useState('');
+  const [publicReelsQuery, setPublicReelsQuery] = useState('');
 
   useEffect(() => {
     setPublicTab('reels');
+    setPublicReelsQuery('');
     setOpenMenuId(null);
     setConfirmDeleteId(null);
   }, [publicUsername]);
@@ -384,16 +388,35 @@ export function ProfileView({
     [reels, user]
   );
 
+  const parsedMyReelsCode = useMemo(
+    () => parseDealSearchQuery(myReelsQuery),
+    [myReelsQuery]
+  );
+
+  const exactCodeMyReels = useMemo(() => {
+    if (!parsedMyReelsCode) return [];
+    return myReels.filter(
+      (r) => normalizeDealCode(r.dealCode) === parsedMyReelsCode
+    );
+  }, [myReels, parsedMyReelsCode]);
+
   const filteredMyReels = useMemo(() => {
-    const q = myReelsQuery.trim().toLowerCase();
+    const q = myReelsQuery.trim().replace(/\s+/g, ' ').toLowerCase();
     if (!q) return myReels;
+    if (parsedMyReelsCode) {
+      return myReels.filter((r) => {
+        const clean = normalizeDealCode(r.dealCode);
+        const promo = (r.promoCode || '').toLowerCase();
+        return clean.includes(parsedMyReelsCode) || promo.includes(parsedMyReelsCode);
+      });
+    }
     const codeQ = q.replace(/^#+/, '').trim();
     return myReels.filter((r) => {
-      const dealCodeRaw = (r.dealCode || '').toLowerCase();
+      const dealCodeRaw = normalizeDealCode(r.dealCode).toLowerCase();
       const dealCodeFormatted = formatDealCode(r.dealCode).toLowerCase();
       const promoCode = (r.promoCode || '').toLowerCase();
-      const title = (r.productTitle || '').toLowerCase();
-      const caption = (r.caption || '').toLowerCase();
+      const title = (r.productTitle || '').replace(/\s+/g, ' ').toLowerCase();
+      const caption = (r.caption || '').replace(/\s+/g, ' ').toLowerCase();
       const category = (r.category || '').toLowerCase();
       const linkType = (r.linkType || '').toLowerCase();
       return (
@@ -407,7 +430,34 @@ export function ProfileView({
         linkType.includes(q)
       );
     });
-  }, [myReels, myReelsQuery]);
+  }, [myReels, myReelsQuery, parsedMyReelsCode]);
+
+  useEffect(() => {
+    if (activeTab !== 'reels') return;
+    if (!parsedMyReelsCode || exactCodeMyReels.length !== 1) return;
+    const targetId = exactCodeMyReels[0].id;
+    const timer = window.setTimeout(() => {
+      setMyReelsQuery('');
+      onOpenReelInFeed(targetId);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, parsedMyReelsCode, exactCodeMyReels, onOpenReelInFeed]);
+
+  const handleMyReelsSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!myReelsQuery.trim()) return;
+    if (exactCodeMyReels.length === 1) {
+      const targetId = exactCodeMyReels[0].id;
+      setMyReelsQuery('');
+      onOpenReelInFeed(targetId);
+      return;
+    }
+    if (filteredMyReels.length === 1) {
+      const targetId = filteredMyReels[0].id;
+      setMyReelsQuery('');
+      onOpenReelInFeed(targetId);
+    }
+  };
 
   const savedReels = useMemo(
     () => (user ? reels.filter((r) => user.savedReelIds?.includes(r.id)) : []),
@@ -424,6 +474,66 @@ export function ProfileView({
         canViewerSeeReel(r, user, canAccessAdmin)
     );
   }, [reels, publicUsername, user, canAccessAdmin]);
+
+  const parsedPublicReelsCode = useMemo(
+    () => parseDealSearchQuery(publicReelsQuery),
+    [publicReelsQuery]
+  );
+
+  const filteredPublicReels = useMemo(() => {
+    const q = publicReelsQuery.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!q) return publicReels;
+    if (parsedPublicReelsCode) {
+      return publicReels.filter((r) => {
+        const clean = normalizeDealCode(r.dealCode);
+        const promo = (r.promoCode || '').toLowerCase();
+        return clean.includes(parsedPublicReelsCode) || promo.includes(parsedPublicReelsCode);
+      });
+    }
+    const codeQ = q.replace(/^#+/, '').trim();
+    return publicReels.filter((r) => {
+      const dealCodeRaw = normalizeDealCode(r.dealCode).toLowerCase();
+      const dealCodeFormatted = formatDealCode(r.dealCode).toLowerCase();
+      const promoCode = (r.promoCode || '').toLowerCase();
+      const title = (r.productTitle || '').replace(/\s+/g, ' ').toLowerCase();
+      const productName = (r.productName || '').replace(/\s+/g, ' ').toLowerCase();
+      const caption = (r.caption || '').replace(/\s+/g, ' ').toLowerCase();
+      const category = (r.category || '').toLowerCase();
+      const linkType = (r.linkType || '').toLowerCase();
+      return (
+        (codeQ.length > 0 &&
+          (dealCodeRaw.includes(codeQ) || dealCodeFormatted.includes(codeQ))) ||
+        dealCodeFormatted.includes(q) ||
+        promoCode.includes(q) ||
+        title.includes(q) ||
+        productName.includes(q) ||
+        caption.includes(q) ||
+        category.includes(q) ||
+        linkType.includes(q)
+      );
+    });
+  }, [publicReels, publicReelsQuery, parsedPublicReelsCode]);
+
+  const handlePublicReelsSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!publicReelsQuery.trim()) return;
+    if (parsedPublicReelsCode) {
+      const exactMatches = publicReels.filter(
+        (r) => normalizeDealCode(r.dealCode) === parsedPublicReelsCode
+      );
+      if (exactMatches.length === 1) {
+        const targetId = exactMatches[0].id;
+        setPublicReelsQuery('');
+        onOpenReelInFeed(targetId);
+        return;
+      }
+    }
+    if (filteredPublicReels.length === 1) {
+      const targetId = filteredPublicReels[0].id;
+      setPublicReelsQuery('');
+      onOpenReelInFeed(targetId);
+    }
+  };
 
   const publicSeoGuides = useMemo(() => {
     if (!publicUsername) return [];
@@ -875,9 +985,46 @@ export function ProfileView({
 
           {/* Public Tab: Reels (TikTok-style 2-col vertical grid matching My Reels) */}
           {publicTab === 'reels' && (
-            <>
+            <div className="space-y-2.5">
+              {publicReels.length > 0 && (
+                <form
+                  onSubmit={handlePublicReelsSearchSubmit}
+                  className="relative w-full"
+                >
+                  <Search className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3 w-4 h-4 text-zinc-400" />
+                  <input
+                    type="text"
+                    enterKeyHint="go"
+                    value={publicReelsQuery}
+                    onChange={(e) => setPublicReelsQuery(e.target.value)}
+                    placeholder={
+                      lang === 'ar'
+                        ? 'ابحث برقم الكود (مثل #107) أو العنوان أو الكلمات المفتاحية...'
+                        : 'Search by code (e.g. #107), title, or keywords...'
+                    }
+                    aria-label={
+                      lang === 'ar'
+                        ? 'بحث في فيديوهات الحساب'
+                        : 'Search profile videos'
+                    }
+                    className="w-full h-9 rounded-full bg-zinc-900/70 border border-white/10 ps-9 pe-8 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 focus:bg-zinc-900 transition-colors"
+                  />
+                  {publicReelsQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPublicReelsQuery('')}
+                      aria-label={lang === 'ar' ? 'مسح البحث' : 'Clear search'}
+                      title={lang === 'ar' ? 'مسح' : 'Clear'}
+                      className="absolute top-1/2 -translate-y-1/2 end-2 w-5 h-5 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </form>
+              )}
+
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-                {publicReels.map((r) => {
+                {filteredPublicReels.map((r) => {
                   const formattedCode = formatDealCode(r.dealCode);
                   const cleanCode = normalizeDealCode(r.dealCode);
                   const clicksCount = Math.max(0, Number(r.clicks ?? 0) || 0);
@@ -1143,10 +1290,23 @@ export function ProfileView({
                   );
                 })}
               </div>
-              {publicReels.length === 0 && (
+              {publicReels.length === 0 ? (
                 <p className="text-center text-sm text-zinc-400 py-12">{t.allCaughtUp}</p>
-              )}
-            </>
+              ) : filteredPublicReels.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 py-10 px-4 text-center rounded-2xl bg-zinc-900/40 border border-white/10">
+                  <p className="text-sm text-zinc-300 font-medium">
+                    {lang === 'ar' ? 'لا يوجد فيديو مطابق' : 'No matching video'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPublicReelsQuery('')}
+                    className="px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-medium text-white transition-colors"
+                  >
+                    {lang === 'ar' ? 'مسح البحث' : 'Clear search'}
+                  </button>
+                </div>
+              ) : null}
+            </div>
           )}
 
           {/* Public Tab: SEO Posts */}
@@ -1683,10 +1843,14 @@ export function ProfileView({
                   ? `الفيديوهات: ${myReels.length} / 3`
                   : `Videos: ${myReels.length} / 3`}
               </span>
-              <div className="relative flex-1 max-w-[240px] min-w-0">
+              <form
+                onSubmit={handleMyReelsSearchSubmit}
+                className="relative flex-1 max-w-[240px] min-w-0"
+              >
                 <Search className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-2.5 w-3.5 h-3.5 text-zinc-400" />
                 <input
                   type="text"
+                  enterKeyHint="go"
                   value={myReelsQuery}
                   onChange={(e) => setMyReelsQuery(e.target.value)}
                   placeholder={lang === 'ar' ? '#106 أو العنوان...' : '#106 or title...'}
@@ -1704,7 +1868,7 @@ export function ProfileView({
                     <X className="w-3 h-3" />
                   </button>
                 )}
-              </div>
+              </form>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
@@ -1715,14 +1879,14 @@ export function ProfileView({
               ) : filteredMyReels.length === 0 ? (
                 <div className="col-span-full flex flex-col items-center justify-center gap-2.5 py-10 px-4 text-center rounded-2xl bg-zinc-900/40 border border-white/10">
                   <p className="text-sm text-zinc-300 font-medium">
-                    {lang === 'ar' ? 'لا توجد فيديوهات مطابقة' : 'No matching videos'}
+                    {lang === 'ar' ? 'لا يوجد فيديو مطابق' : 'No matching video'}
                   </p>
                   <button
                     type="button"
                     onClick={() => setMyReelsQuery('')}
                     className="px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-xs font-medium text-white transition-colors"
                   >
-                    {lang === 'ar' ? 'عرض الكل' : 'Show all'}
+                    {lang === 'ar' ? 'مسح البحث' : 'Clear search'}
                   </button>
                 </div>
               ) : (
@@ -1730,6 +1894,8 @@ export function ProfileView({
                   const clicksCount = Math.max(0, Number(r.clicks ?? 0) || 0);
                   const clickLimit = getReelClickLimit(r);
                   const limitReached = hasReachedClickLimit(r);
+                  const pending = isReelPending(r);
+                  const rejected = isReelRejected(r);
                   const paused = isReelPaused(r);
                   const formattedCode = formatDealCode(r.dealCode);
                   const menuOpen = openMenuId === r.id;
@@ -1804,7 +1970,17 @@ export function ProfileView({
                               {formattedCode}
                             </span>
                           )}
-                          {paused ? (
+                          {pending ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-md border border-amber-400/60 text-[9px] font-bold text-amber-200 leading-none shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                              <span>{lang === 'ar' ? 'قيد المراجعة' : 'Pending'}</span>
+                            </span>
+                          ) : rejected ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-md border border-rose-400/60 text-[9px] font-bold text-rose-200 leading-none shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
+                              <span>{lang === 'ar' ? 'مرفوض' : 'Rejected'}</span>
+                            </span>
+                          ) : paused ? (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur-md border border-amber-400/50 text-[9px] font-bold text-amber-200 leading-none shrink-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                               <span>{lang === 'ar' ? 'متوقف' : 'Paused'}</span>
@@ -1860,37 +2036,39 @@ export function ProfileView({
                                 <span className="truncate">{t.editReel}</span>
                               </button>
 
-                              {/* Pause / Resume */}
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  setConfirmDeleteId(null);
-                                  onToggleReelStatus(r);
-                                }}
-                                className={`w-full h-8 px-2.5 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors ${
-                                  paused
-                                    ? 'hover:bg-emerald-500/15 text-emerald-300'
-                                    : 'hover:bg-amber-500/15 text-amber-300'
-                                }`}
-                              >
-                                {paused ? (
-                                  <>
-                                    <Play className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="truncate">
-                                      {lang === 'ar' ? 'تشغيل' : 'Resume'}
-                                    </span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Pause className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="truncate">
-                                      {lang === 'ar' ? 'إيقاف مؤقت' : 'Pause'}
-                                    </span>
-                                  </>
-                                )}
-                              </button>
+                              {/* Pause / Resume (hidden for pending/rejected so authors cannot self-approve) */}
+                              {!pending && !rejected && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setConfirmDeleteId(null);
+                                    onToggleReelStatus(r);
+                                  }}
+                                  className={`w-full h-8 px-2.5 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors ${
+                                    paused
+                                      ? 'hover:bg-emerald-500/15 text-emerald-300'
+                                      : 'hover:bg-amber-500/15 text-amber-300'
+                                  }`}
+                                >
+                                  {paused ? (
+                                    <>
+                                      <Play className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">
+                                        {lang === 'ar' ? 'تشغيل' : 'Resume'}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Pause className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">
+                                        {lang === 'ar' ? 'إيقاف مؤقت' : 'Pause'}
+                                      </span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
 
                               {/* Edit Code: numeric input + Save */}
                               {onUpdateDealCode && (

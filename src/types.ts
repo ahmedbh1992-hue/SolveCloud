@@ -97,6 +97,7 @@ export interface ReelPost {
   clicksUsed: number;
   priceVotes?: PriceVotes;
   status?: ReelStatus;
+  moderationStatus?: 'pending' | 'approved' | 'rejected';
   isPaused?: boolean;
   isBannerActive: boolean;
   isHidden?: boolean;
@@ -113,7 +114,7 @@ export interface PriceVotes {
   high: number;
 }
 
-export type ReelStatus = 'active' | 'paused';
+export type ReelStatus = 'active' | 'paused' | 'pending' | 'rejected';
 
 export type MediaType = 'youtube' | 'shorts' | 'video';
 

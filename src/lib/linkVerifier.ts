@@ -222,9 +222,36 @@ export function verifyOfferLink(rawUrl: string): LinkVerificationResult {
     isVerified: isHttps,
     category: isHttps ? 'website' : 'unverified',
     hostname: host,
-    labelAr: isHttps ? 'موقع موثق' : 'موقع ويب',
-    labelEn: isHttps ? 'Verified Website' : 'Website',
+    labelAr: isHttps ? 'رابط خارجي (يُراجع)' : 'رابط خارجي',
+    labelEn: isHttps ? 'External Link (Review)' : 'External Link',
   };
+}
+
+/**
+ * Checks whether an offer URL belongs to the trusted domains list.
+ * Unknown, new, and CPA domains return false so they are accepted without blocking
+ * and queued in `pending` status for admin approval.
+ */
+export function isTrustedOfferDomain(rawUrl: string): boolean {
+  const safeUrl = sanitizeExternalUrl(rawUrl);
+  if (!safeUrl) return false;
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const full = safeUrl.toLowerCase();
+    if (CPAGRIP_PATTERNS.some((p) => full.includes(p))) {
+      return false;
+    }
+    if (APP_DOMAINS.some((d) => host.includes(d))) {
+      return true;
+    }
+    if (STORE_DOMAINS.some((d) => host.includes(d))) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function getLinkCategoryLabel(category: LinkCategory, lang: 'ar' | 'en'): string {

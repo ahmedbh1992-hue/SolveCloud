@@ -74,6 +74,8 @@ import {
   isBannerActive,
   isReelOwner,
   isReelPaused,
+  isReelPending,
+  isReelRejected,
 } from './lib/reelStatus';
 import {
   ensureReelsHaveDealCodes,
@@ -945,6 +947,15 @@ export default function App() {
   };
 
   const handleToggleReelStatus = async (reel: ReelPost) => {
+    if (!canAccessAdmin && (isReelPending(reel) || isReelRejected(reel))) {
+      showToast(
+        lang === 'ar'
+          ? 'هذا العرض بانتظار موافقة الأدمن قبل النشر'
+          : 'This offer requires admin approval before publishing',
+        'info'
+      );
+      return;
+    }
     const currentlyPaused = isReelPaused(reel);
     const nextActive = currentlyPaused;
     const statusUpdates = {

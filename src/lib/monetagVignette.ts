@@ -11,12 +11,14 @@ export const vignetteConfig = {
   firstAdDelaySeconds: VIGNETTE_FIRST_AD_DELAY_SECONDS,
 } as const;
 
-const VIDEO_SWIPES_KEY = 'videoSwipesCount';
-const LAST_VIGNETTE_AT_KEY = 'lastVignetteShownAt';
-const LAST_VIGNETTE_SWIPE_KEY = 'lastVignetteSwipeCount';
-const SESSION_STARTED_AT_KEY = 'vignetteSessionStartedAt';
-const FIRST_OFFER_OPENED_KEY = 'vignetteFirstOfferOpened';
-const INTERACTION_SUPPRESS_UNTIL_KEY = 'vignetteSuppressUntil';
+const VIGNETTE_STORAGE_KEYS = {
+  sessionStart: 'hd_vignette_session_start',
+  lastShown: 'hd_vignette_last_shown',
+  scrollCount: 'hd_vignette_scroll_count',
+  offerOpened: 'hd_vignette_offer_opened',
+  suppressUntil: 'hd_vignette_suppress_until',
+} as const;
+
 const VIGNETTE_SCRIPT_ID = 'monetag-vignette-script';
 const VIGNETTE_SCRIPT_ATTR = 'data-monetag-vignette';
 
@@ -36,9 +38,9 @@ export function isBioSearchEntry(): boolean {
 
 export function initVignetteSession(now: number = Date.now()): number {
   try {
-    const existing = Number(sessionStorage.getItem(SESSION_STARTED_AT_KEY));
+    const existing = Number(sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.sessionStart));
     if (Number.isFinite(existing) && existing > 0) return existing;
-    sessionStorage.setItem(SESSION_STARTED_AT_KEY, String(Math.floor(now)));
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.sessionStart, String(Math.floor(now)));
   } catch {
     // Ignore sessionStorage failures
   }
@@ -51,7 +53,7 @@ export function readSessionStartedAt(now: number = Date.now()): number {
 
 export function markFirstOfferSheetOpened(): void {
   try {
-    sessionStorage.setItem(FIRST_OFFER_OPENED_KEY, '1');
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.offerOpened, '1');
   } catch {
     // Ignore sessionStorage failures
   }
@@ -59,7 +61,7 @@ export function markFirstOfferSheetOpened(): void {
 
 export function hasOpenedFirstOfferSheet(): boolean {
   try {
-    return sessionStorage.getItem(FIRST_OFFER_OPENED_KEY) === '1';
+    return sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.offerOpened) === '1';
   } catch {
     return false;
   }
@@ -72,7 +74,7 @@ export function hasOpenedFirstOfferSheet(): boolean {
 export function suppressVignetteBriefly(durationMs = 15000): void {
   try {
     const until = Date.now() + Math.max(0, durationMs);
-    sessionStorage.setItem(INTERACTION_SUPPRESS_UNTIL_KEY, String(Math.floor(until)));
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.suppressUntil, String(Math.floor(until)));
   } catch {
     // Ignore sessionStorage failures
   }
@@ -80,7 +82,7 @@ export function suppressVignetteBriefly(durationMs = 15000): void {
 
 function readSuppressUntil(): number {
   try {
-    const raw = Number(sessionStorage.getItem(INTERACTION_SUPPRESS_UNTIL_KEY));
+    const raw = Number(sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.suppressUntil));
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   } catch {
     return 0;
@@ -89,7 +91,7 @@ function readSuppressUntil(): number {
 
 export function readVideoSwipesCount(): number {
   try {
-    const raw = sessionStorage.getItem(VIDEO_SWIPES_KEY);
+    const raw = sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.scrollCount);
     const parsed = Number(raw);
     return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
   } catch {
@@ -98,64 +100,53 @@ export function readVideoSwipesCount(): number {
 }
 
 export function incrementVideoSwipesCount(): number {
+  initVignetteSession();
   const next = readVideoSwipesCount() + 1;
   try {
-    sessionStorage.setItem(VIDEO_SWIPES_KEY, String(next));
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.scrollCount, String(next));
   } catch {
     // Ignore sessionStorage failures
   }
   return next;
 }
 
-function readLastVignetteSwipeCount(): number {
+function resetVideoSwipesCount(): void {
   try {
-    const raw = sessionStorage.getItem(LAST_VIGNETTE_SWIPE_KEY);
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function writeLastVignetteSwipeCount(count: number): void {
-  try {
-    sessionStorage.setItem(LAST_VIGNETTE_SWIPE_KEY, String(Math.floor(count)));
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.scrollCount, '0');
   } catch {
     // Ignore sessionStorage failures
   }
 }
 
 export function readLastVignetteShownAt(): number {
+  let fromSession = 0;
+  let fromLocal = 0;
   try {
-    const rawLocal = localStorage.getItem(LAST_VIGNETTE_AT_KEY);
-    const parsedLocal = Number(rawLocal);
-    if (Number.isFinite(parsedLocal) && parsedLocal > 0) return parsedLocal;
-  } catch {
-    // Fall through to sessionStorage
-  }
-
-  try {
-    const rawSession = sessionStorage.getItem(LAST_VIGNETTE_AT_KEY);
-    const parsedSession = Number(rawSession);
-    if (Number.isFinite(parsedSession) && parsedSession > 0) return parsedSession;
+    const parsedSession = Number(sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.lastShown) || 0);
+    if (Number.isFinite(parsedSession) && parsedSession > 0) fromSession = parsedSession;
   } catch {
     // Ignore sessionStorage failures
   }
-
-  return 0;
+  try {
+    const parsedLocal = Number(localStorage.getItem(VIGNETTE_STORAGE_KEYS.lastShown) || 0);
+    if (Number.isFinite(parsedLocal) && parsedLocal > 0) fromLocal = parsedLocal;
+  } catch {
+    // Ignore localStorage failures
+  }
+  return Math.max(fromSession, fromLocal);
 }
 
 export function writeLastVignetteShownAt(timestampMs: number): void {
   const val = String(Math.floor(timestampMs));
   try {
-    localStorage.setItem(LAST_VIGNETTE_AT_KEY, val);
-  } catch {
-    // Ignore localStorage failures
-  }
-  try {
-    sessionStorage.setItem(LAST_VIGNETTE_AT_KEY, val);
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.lastShown, val);
   } catch {
     // Ignore sessionStorage failures
+  }
+  try {
+    localStorage.setItem(VIGNETTE_STORAGE_KEYS.lastShown, val);
+  } catch {
+    // Ignore localStorage failures
   }
 }
 
@@ -193,31 +184,22 @@ export function shouldTriggerVignette(
     return false;
   }
 
-  // Require at least VIGNETTE_EVERY (12) swipes overall and since the last ad
-  const lastSwipeCount = readLastVignetteSwipeCount();
-  if (swipesCount < vignetteConfig.swipeInterval) {
-    return false;
-  }
-  if (lastSwipeCount > 0 && swipesCount - lastSwipeCount < vignetteConfig.swipeInterval) {
+  // Defer until 90s of session elapsed OR first offer sheet opened
+  const sessionStartedAt = readSessionStartedAt(now);
+  const elapsedMs = now - sessionStartedAt;
+  if (elapsedMs < vignetteConfig.firstAdDelaySeconds * 1000 && !hasOpenedFirstOfferSheet()) {
     return false;
   }
 
-  // Enforce minimum 90s cooldown persisted in localStorage / sessionStorage
+  // Enforce minimum 90s cooldown across sessionStorage and localStorage (most recent wins)
   const lastShownAt = readLastVignetteShownAt();
   if (lastShownAt > 0 && now - lastShownAt < vignetteConfig.cooldownSeconds * 1000) {
     return false;
   }
 
-  // Defer the very first ad until 90s of session elapsed OR first offer sheet opened
-  if (lastShownAt === 0) {
-    const sessionStartedAt = readSessionStartedAt(now);
-    const elapsedMs = now - sessionStartedAt;
-    if (
-      !hasOpenedFirstOfferSheet() &&
-      elapsedMs < vignetteConfig.firstAdDelaySeconds * 1000
-    ) {
-      return false;
-    }
+  // Require at least VIGNETTE_EVERY (12) scrolled videos since last reset
+  if (swipesCount < vignetteConfig.swipeInterval) {
+    return false;
   }
 
   if (hasActiveVignetteScript()) {
@@ -227,12 +209,15 @@ export function shouldTriggerVignette(
   return true;
 }
 
-export function injectVignetteScript(swipesCount?: number): boolean {
+export function injectVignetteScript(): boolean {
   if (typeof document === 'undefined') return false;
   if (hasActiveVignetteScript()) return false;
 
   const mountTarget = document.head || document.body || document.documentElement;
   if (!mountTarget) return false;
+
+  resetVideoSwipesCount();
+  writeLastVignetteShownAt(Date.now());
 
   const script = document.createElement('script');
   script.id = VIGNETTE_SCRIPT_ID;
@@ -242,10 +227,6 @@ export function injectVignetteScript(swipesCount?: number): boolean {
   script.setAttribute(VIGNETTE_SCRIPT_ATTR, '1');
 
   mountTarget.appendChild(script);
-  writeLastVignetteShownAt(Date.now());
-  if (typeof swipesCount === 'number' && swipesCount > 0) {
-    writeLastVignetteSwipeCount(swipesCount);
-  }
   return true;
 }
 
@@ -254,5 +235,5 @@ export function recordVideoSwipeAndMaybeShowVignette(ctx: VignetteGuardContext):
   if (!shouldTriggerVignette(swipesCount, ctx)) {
     return false;
   }
-  return injectVignetteScript(swipesCount);
+  return injectVignetteScript();
 }

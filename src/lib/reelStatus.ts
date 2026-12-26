@@ -50,15 +50,21 @@ export function isReelOwner(reel: ReelPost, viewer?: UserProfile | null): boolea
   );
 }
 
+export function isReelPending(reel: ReelPost): boolean {
+  return reel.status === 'pending' || reel.moderationStatus === 'pending';
+}
+
+export function isReelRejected(reel: ReelPost): boolean {
+  return reel.status === 'rejected' || reel.moderationStatus === 'rejected';
+}
+
 /**
- * Single source of truth for whether a reel is paused.
- * A post is paused ONLY if:
- * 1) hidden by moderation (`isHidden === true`), OR
- * 2) explicitly paused by the owner/admin (`status === 'paused'` or `isPaused === true`).
- * Posts starting at 0 clicks remain active and visible.
+ * Single source of truth for whether a reel is paused / not publicly active.
+ * Pending and rejected posts are never active in public feeds.
  */
 export function isReelPaused(reel: ReelPost): boolean {
   if (reel.isHidden) return true;
+  if (isReelPending(reel) || isReelRejected(reel)) return true;
   return reel.status === 'paused' || reel.isPaused === true;
 }
 
@@ -67,19 +73,22 @@ export function isReelActive(reel: ReelPost): boolean {
 }
 
 export function getReelStatus(reel: ReelPost): ReelStatus {
+  if (isReelPending(reel)) return 'pending';
+  if (isReelRejected(reel)) return 'rejected';
   return isReelPaused(reel) ? 'paused' : 'active';
 }
 
 /**
- * Unified visibility rule across main feed, search, shop, and public user profiles.
- * Active reels are visible to everyone. Paused/hidden reels are hidden from other visitors
- * (while remaining visible to the owner inside their own profile and to admins).
+ * Unified visibility rule across main feed (Reels), Shop, Search, and public user profiles.
+ * Pending and rejected reels NEVER appear in public surfaces until an admin approves them.
+ * Active reels are visible to everyone. Paused reels are hidden from other visitors.
  */
 export function canViewerSeeReel(
   reel: ReelPost,
   viewer?: UserProfile | null,
   canManageAll = false
 ): boolean {
+  if (isReelPending(reel) || isReelRejected(reel)) return false;
   if (canManageAll) return true;
   if (isReelOwner(reel, viewer)) return true;
   return isReelActive(reel);
@@ -87,13 +96,14 @@ export function canViewerSeeReel(
 
 /**
  * Visibility strictly for public surfaces (main feed & other users' profiles):
- * paused reels never appear to other visitors.
+ * pending, rejected, and paused reels never appear to other visitors.
  */
 export function isVisibleInPublicFeed(
   reel: ReelPost,
   viewer?: UserProfile | null,
   canManageAll = false
 ): boolean {
+  if (isReelPending(reel) || isReelRejected(reel)) return false;
   if (reel.isHidden && !canManageAll) return false;
   return canViewerSeeReel(reel, viewer, canManageAll);
 }

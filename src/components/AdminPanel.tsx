@@ -22,6 +22,10 @@ import {
   Lock,
   UserPlus,
   UserMinus,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Copy,
 } from 'lucide-react';
 import {
   collection,
@@ -50,14 +54,21 @@ import {
   normalizeUsername,
   updateStoredUserAdminFields,
 } from '../services/authService';
-import { getReelClickLimit, getReelClicks, isBannerActive } from '../lib/reelStatus';
+import {
+  getReelClickLimit,
+  getReelClicks,
+  isBannerActive,
+  isReelPending,
+  isReelRejected,
+} from '../lib/reelStatus';
 import {
   formatDealCode,
   isDealCodeTaken,
   normalizeDealCode,
   parseDealSearchQuery,
 } from '../lib/dealCode';
-import { buildYouTubeIframeSrc, getReelMediaInfo } from '../lib/videoUrl';
+import { buildYouTubeIframeSrc, getReelCoverUrl, getReelMediaInfo } from '../lib/videoUrl';
+import { formatPriceDisplay } from '../lib/price';
 import {
   OWNER_UID,
   OWNER_USERNAME,
@@ -70,7 +81,7 @@ import {
 } from '../lib/roles';
 import { EscrowChatModal, getEscrowStatusMeta } from './EscrowChatModal';
 
-type AdminPanelTab = 'escrow' | 'reels' | 'seo' | 'users';
+type AdminPanelTab = 'pending' | 'escrow' | 'reels' | 'seo' | 'users';
 
 interface AdminPanelProps {
   open: boolean;
@@ -275,8 +286,19 @@ export function AdminPanel({
     return map;
   }, [localUsers, remoteUsers]);
 
+  const pendingReels = useMemo(
+    () =>
+      reels
+        .filter((r) => isReelPending(r))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
+    [reels]
+  );
+
   const publishedReels = useMemo(
-    () => [...reels].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
+    () =>
+      reels
+        .filter((r) => !isReelPending(r) && !isReelRejected(r))
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
     [reels]
   );
 
@@ -455,6 +477,69 @@ export function AdminPanel({
       );
     } finally {
       setBusyReelId(null);
+    }
+  };
+
+  const handleApprovePendingReel = async (reel: ReelPost) => {
+    const updates: Partial<ReelPost> = {
+      status: 'active',
+      moderationStatus: 'approved',
+      isHidden: false,
+      isPaused: false,
+      isBannerActive: true,
+      bannerActive: true,
+    };
+    setBusyReelId(reel.id);
+    try {
+      onUpdateReel(reel.id, updates);
+      if (!reel.isShowcase && !reel.isLocal) {
+        await updateDoc(doc(db, 'reels', reel.id), updates).catch((err) =>
+          handleFirestoreError(err, OperationType.UPDATE, `reels/${reel.id}`)
+        );
+      }
+      onToast(
+        lang === 'ar'
+          ? 'تمت الموافقة ونُشر العرض فوراً في الخلاصة العامة'
+          : 'Approved and published immediately to the public feed',
+        'success'
+      );
+    } finally {
+      setBusyReelId(null);
+    }
+  };
+
+  const handleRejectPendingReel = async (reel: ReelPost) => {
+    const updates: Partial<ReelPost> = {
+      status: 'rejected',
+      moderationStatus: 'rejected',
+      isHidden: true,
+      isPaused: true,
+      isBannerActive: false,
+      bannerActive: false,
+    };
+    setBusyReelId(reel.id);
+    try {
+      onUpdateReel(reel.id, updates);
+      if (!reel.isShowcase && !reel.isLocal) {
+        await updateDoc(doc(db, 'reels', reel.id), updates).catch((err) =>
+          handleFirestoreError(err, OperationType.UPDATE, `reels/${reel.id}`)
+        );
+      }
+      onToast(
+        lang === 'ar' ? 'تم رفض العرض وإبقاؤه مخفياً' : 'Offer rejected and kept hidden',
+        'info'
+      );
+    } finally {
+      setBusyReelId(null);
+    }
+  };
+
+  const handleCopyFullUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      onToast(lang === 'ar' ? 'تم نسخ الرابط' : 'Link copied', 'info');
+    } catch {
+      onToast(lang === 'ar' ? 'تعذر نسخ الرابط' : 'Failed to copy link', 'error');
     }
   };
 
@@ -639,7 +724,14 @@ export function AdminPanel({
     }
   };
 
-  const tabs: { id: AdminPanelTab; label: string; count: number; icon: typeof Handshake }[] = [
+  const tabs: { id: AdminPanelTab; label: string; count: number; icon: typeof Handshake; highlight?: boolean }[] = [
+    {
+      id: 'pending',
+      label: lang === 'ar' ? 'المراجعات المعلقة' : 'Pending Reviews',
+      count: pendingReels.length,
+      icon: Clock,
+      highlight: pendingReels.length > 0,
+    },
     {
       id: 'escrow',
       label: lang === 'ar' ? 'الوساطات (Escrow)' : 'Escrow',
@@ -728,7 +820,11 @@ export function AdminPanel({
               <span>{item.label}</span>
               <span
                 className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums leading-none ${
-                  active ? 'bg-black/25 text-white' : 'bg-white/[0.08] text-zinc-300'
+                  active
+                    ? 'bg-black/25 text-white'
+                    : item.highlight
+                    ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                    : 'bg-white/[0.08] text-zinc-300'
                 }`}
               >
                 {item.count}
@@ -742,7 +838,19 @@ export function AdminPanel({
       <main className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-5xl mx-auto space-y-4">
           {/* Quick stats row */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <button
+              type="button"
+              onClick={() => setTab('pending')}
+              className="text-start bg-zinc-900/70 hover:bg-zinc-900 border border-amber-500/25 rounded-2xl p-3.5 transition-colors"
+            >
+              <p className="text-[11px] text-amber-300/90">
+                {lang === 'ar' ? 'مراجعات معلقة' : 'Pending'}
+              </p>
+              <p className="text-xl font-bold text-amber-400 font-mono tabular-nums mt-0.5">
+                {pendingReels.length}
+              </p>
+            </button>
             <div className="bg-zinc-900/70 border border-white/10 rounded-2xl p-3.5">
               <p className="text-[11px] text-zinc-400">
                 {lang === 'ar' ? 'الوساطات المفتوحة' : 'Open Escrows'}
@@ -776,6 +884,195 @@ export function AdminPanel({
               </p>
             </div>
           </div>
+
+          {/* Tab 0: Pending Reviews */}
+          {tab === 'pending' && (
+            <div className="space-y-3">
+              {pendingReels.length === 0 ? (
+                <div className="bg-zinc-900/50 border border-white/10 rounded-2xl p-10 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
+                  <p className="text-sm text-zinc-300 font-medium">
+                    {lang === 'ar'
+                      ? 'لا توجد عروض معلقة بانتظار المراجعة حالياً'
+                      : 'No pending offers awaiting review'}
+                  </p>
+                </div>
+              ) : (
+                pendingReels.map((r) => {
+                  const coverUrl = getReelCoverUrl(r);
+                  const codeLabel = formatDealCode(r.dealCode) || '—';
+                  const priceText = formatPriceDisplay(r) || '—';
+                  const fullUrl = (r.productUrl || '').trim();
+                  const safeHref = fullUrl ? sanitizeExternalUrl(fullUrl) : null;
+                  const busy = busyReelId === r.id;
+                  const confirming = confirmDeleteReelId === r.id;
+
+                  return (
+                    <div
+                      key={r.id}
+                      className="bg-zinc-900/75 border border-amber-500/25 rounded-2xl p-4 space-y-3"
+                    >
+                      <div className="flex flex-col sm:flex-row gap-3.5">
+                        {/* Cover image */}
+                        <div className="relative w-24 h-32 sm:w-20 sm:h-28 rounded-xl overflow-hidden bg-zinc-950 border border-white/10 shrink-0">
+                          {coverUrl ? (
+                            <img
+                              src={coverUrl}
+                              alt={r.productTitle || r.caption || 'Cover'}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-zinc-500">
+                              <Film className="w-6 h-6" />
+                            </div>
+                          )}
+                          <span
+                            dir="ltr"
+                            className="absolute top-1.5 start-1.5 px-1.5 py-0.5 rounded-md bg-sky-600/95 border border-sky-300/60 text-[10px] font-black text-white font-mono tabular-nums leading-none"
+                          >
+                            {codeLabel}
+                          </span>
+                        </div>
+
+                        {/* Meta info */}
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-semibold text-amber-200">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>{lang === 'ar' ? 'قيد المراجعة' : 'Pending'}</span>
+                            </span>
+                            <span
+                              dir="ltr"
+                              className="inline-flex items-center px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/35 text-[11px] font-mono font-bold text-sky-200"
+                            >
+                              {codeLabel}
+                            </span>
+                            <span className="text-xs text-zinc-200 font-semibold truncate">
+                              {r.authorName || r.authorUsername}
+                            </span>
+                            <span dir="ltr" className="text-xs text-zinc-400 font-mono truncate">
+                              @{r.authorUsername}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                            <div className="inline-flex items-center gap-1.5 text-zinc-300">
+                              <span className="text-zinc-500">
+                                {lang === 'ar' ? 'السعر:' : 'Price:'}
+                              </span>
+                              <span className="font-semibold text-emerald-300 font-mono tabular-nums">
+                                {priceText}
+                              </span>
+                            </div>
+                            {(r.productTitle || r.productName || r.caption) && (
+                              <span className="text-zinc-300 truncate max-w-full">
+                                {r.productTitle || r.productName || r.caption}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Full link */}
+                          <div className="rounded-xl bg-black/35 border border-white/10 px-2.5 py-2 flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p className="text-[10px] text-zinc-500">
+                                {lang === 'ar' ? 'الرابط الكامل:' : 'Full Link:'}
+                              </p>
+                              {fullUrl ? (
+                                safeHref ? (
+                                  <a
+                                    href={safeHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    dir="ltr"
+                                    className="text-xs text-sky-300 hover:text-sky-200 underline break-all font-mono inline-flex items-start gap-1"
+                                  >
+                                    <span className="break-all">{fullUrl}</span>
+                                    <ExternalLink className="w-3 h-3 shrink-0 mt-0.5" />
+                                  </a>
+                                ) : (
+                                  <p dir="ltr" className="text-xs text-amber-200 break-all font-mono">
+                                    {fullUrl}
+                                  </p>
+                                )
+                              ) : (
+                                <p className="text-xs text-zinc-500">
+                                  {lang === 'ar' ? 'بدون رابط خارجي' : 'No external link'}
+                                </p>
+                              )}
+                            </div>
+                            {fullUrl && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyFullUrl(fullUrl)}
+                                aria-label={lang === 'ar' ? 'نسخ الرابط' : 'Copy link'}
+                                className="h-7 w-7 shrink-0 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-300 flex items-center justify-center transition-colors"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Actions */}
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-white/10">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleApprovePendingReel(r)}
+                          className="min-h-[36px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>{lang === 'ar' ? 'موافقة (Approve)' : 'Approve'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleRejectPendingReel(r)}
+                          className="min-h-[36px] px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 disabled:opacity-50 text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <XCircle className="w-4 h-4 shrink-0" />
+                          <span>{lang === 'ar' ? 'رفض (Reject)' : 'Reject'}</span>
+                        </button>
+
+                        {confirming ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingId === r.id}
+                              onClick={() => handleDeleteReelConfirm(r)}
+                              className="min-h-[36px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors"
+                            >
+                              {lang === 'ar' ? 'تأكيد الحذف' : 'Confirm Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteReelId(null)}
+                              className="min-h-[36px] px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 text-xs transition-colors"
+                            >
+                              {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmDeleteReelId(r.id)}
+                            className="min-h-[36px] px-3.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 disabled:opacity-50 text-rose-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4 shrink-0" />
+                            <span>{lang === 'ar' ? 'حذف (Delete)' : 'Delete'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
 
           {/* Tab 1: Escrow */}
           {tab === 'escrow' && (
