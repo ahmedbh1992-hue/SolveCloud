@@ -98,6 +98,8 @@ export interface ReelPost {
   priceVotes?: PriceVotes;
   status?: ReelStatus;
   moderationStatus?: 'pending' | 'approved' | 'rejected';
+  reviewFlag?: 'needs_review' | 'approved' | '';
+  needsReview?: boolean;
   isPaused?: boolean;
   isBannerActive: boolean;
   isHidden?: boolean;

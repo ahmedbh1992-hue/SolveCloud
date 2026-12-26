@@ -139,7 +139,7 @@ export function PublishModal({
     () => !previewSafeOfferUrl || isTrustedOfferDomain(previewSafeOfferUrl),
     [previewSafeOfferUrl]
   );
-  const willSaveAsPending = Boolean(user && (!isAdminPublisher || !previewHasTrustedLink));
+  const willFlagForReview = Boolean(user && (!isAdminPublisher || !previewHasTrustedLink));
 
   if (!user) {
     return (
@@ -339,7 +339,7 @@ export function PublishModal({
     const cleanProductName = productName.trim().slice(0, 80);
     const hasOffer = Boolean(safeOfferUrl || cleanProductTitle || cleanProductName);
     const hasTrustedLink = !safeOfferUrl || isTrustedOfferDomain(safeOfferUrl);
-    const needsPendingReview = !isAdminPublisher || !hasTrustedLink;
+    const shouldFlagForReview = !isAdminPublisher || !hasTrustedLink;
 
     const resolvedCoverUrl =
       coverImageUrl.trim() ||
@@ -383,29 +383,10 @@ export function PublishModal({
           );
           return;
         }
-        const wasPending =
-          editingReel.moderationStatus === 'pending' || editingReel.status === 'pending';
-        const wasRejected =
-          editingReel.moderationStatus === 'rejected' || editingReel.status === 'rejected';
         const keepPaused =
           editingReel.status === 'paused' ||
           editingReel.isPaused === true;
-        const shouldStayPending = needsPendingReview || (wasPending && !isAdminPublisher);
-        const nextStatus: 'active' | 'paused' | 'pending' | 'rejected' = shouldStayPending
-          ? 'pending'
-          : wasRejected && !isAdminPublisher
-          ? 'rejected'
-          : keepPaused
-          ? 'paused'
-          : 'active';
-        const nextModerationStatus: 'pending' | 'approved' | 'rejected' =
-          nextStatus === 'pending'
-            ? 'pending'
-            : nextStatus === 'rejected'
-            ? 'rejected'
-            : 'approved';
-        const nextHidden = nextStatus === 'pending' || nextStatus === 'rejected';
-        const nextPaused = nextStatus !== 'active';
+        const nextStatus: 'active' | 'paused' = keepPaused ? 'paused' : 'active';
         const updates = {
           caption: cleanCaption,
           videoUrl: parsedVideo.videoUrl,
@@ -425,11 +406,13 @@ export function PublishModal({
           linkType: hasOffer ? verification.category : 'unverified',
           isVerifiedLink: hasOffer ? verification.isVerified && hasTrustedLink : false,
           status: nextStatus,
-          moderationStatus: nextModerationStatus,
-          isPaused: nextPaused,
-          isHidden: nextHidden,
-          isBannerActive: !nextPaused,
-          bannerActive: !nextPaused,
+          moderationStatus: 'approved' as const,
+          reviewFlag: (shouldFlagForReview ? 'needs_review' : 'approved') as 'needs_review' | 'approved',
+          needsReview: shouldFlagForReview,
+          isPaused: keepPaused,
+          isHidden: false,
+          isBannerActive: !keepPaused,
+          bannerActive: !keepPaused,
           ...shopFields,
         };
         if (editingReel.isLocal || editingReel.isShowcase) {
@@ -444,19 +427,13 @@ export function PublishModal({
           }
         }
         onToast(
-          nextStatus === 'pending'
-            ? lang === 'ar'
-              ? 'تم حفظ التعديلات وإرسال العرض للمراجعة (Pending)'
-              : 'Changes saved and sent for admin review (Pending)'
-            : lang === 'ar'
-            ? 'تم تحديث الفيديو بنجاح'
-            : 'Video updated successfully',
-          nextStatus === 'pending' ? 'info' : 'success'
+          lang === 'ar'
+            ? 'تم تحديث الفيديو ونشره فوراً'
+            : 'Video updated and published immediately',
+          'success'
         );
       } else {
         const autoDealCode = await allocateNextDealCode(existingDealCodes);
-        const initialStatus: 'active' | 'pending' = needsPendingReview ? 'pending' : 'active';
-        const initialModeration: 'approved' | 'pending' = needsPendingReview ? 'pending' : 'approved';
         const payload: Omit<ReelPost, 'id'> = {
           authorId: user.uid,
           authorName: user.displayName,
@@ -490,15 +467,17 @@ export function PublishModal({
           clicks: 0,
           clicksByCountry: {},
           clickLimit: 10,
-          bannerActive: !needsPendingReview,
+          bannerActive: true,
           freeClicksRemaining: 0,
           paidClicksRemaining: 0,
           clicksUsed: 0,
-          status: initialStatus,
-          moderationStatus: initialModeration,
-          isPaused: needsPendingReview,
-          isBannerActive: !needsPendingReview,
-          isHidden: needsPendingReview,
+          status: 'active',
+          moderationStatus: 'approved',
+          reviewFlag: shouldFlagForReview ? 'needs_review' : 'approved',
+          needsReview: shouldFlagForReview,
+          isPaused: false,
+          isBannerActive: true,
+          isHidden: false,
           createdAt: Date.now(),
         };
         try {
@@ -510,14 +489,10 @@ export function PublishModal({
           onPublished({ id: localId, ...payload, isLocal: true });
         }
         onToast(
-          needsPendingReview
-            ? lang === 'ar'
-              ? 'تم حفظ العرض بحالة قيد المراجعة (Pending) حتى يوافق الأدمن'
-              : 'Offer saved as Pending until Admin approves'
-            : lang === 'ar'
-            ? `تم نشر إعلانك باسم @${user.username} بنجاح!`
-            : `Ad published as @${user.username}!`,
-          needsPendingReview ? 'info' : 'success'
+          lang === 'ar'
+            ? `تم نشر الفيديو باسم @${user.username} فوراً!`
+            : `Video published immediately as @${user.username}!`,
+          'success'
         );
       }
     } finally {
@@ -544,7 +519,7 @@ export function PublishModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-2 bg-zinc-900/70 backdrop-blur-sm border border-white/10 rounded-2xl p-2.5 sm:p-4">
+        <form noValidate onSubmit={handleSubmit} className="space-y-2 bg-zinc-900/70 backdrop-blur-sm border border-white/10 rounded-2xl p-2.5 sm:p-4">
           {/* Media Upload Grid (Cloudinary) — Video & Cover Image side by side */}
           <div className="grid grid-cols-2 gap-2">
             <label
@@ -971,13 +946,13 @@ export function PublishModal({
                       )}
                     </div>
                   )}
-                  {willSaveAsPending && (
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 leading-snug">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  {willFlagForReview && (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-[11px] text-sky-200 leading-snug">
+                      <AlertTriangle className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                       <span>
                         {lang === 'ar'
-                          ? 'سيُحفظ بحالة قيد المراجعة (Pending) حتى يوافق الأدمن.'
-                          : 'Will be saved as Pending until Admin approves.'}
+                          ? 'سيُنشر العرض فوراً ويُضاف للمراجعة اللاحقة من طرف الأدمن.'
+                          : 'Will publish immediately and appear in post-publish admin review.'}
                       </span>
                     </div>
                   )}

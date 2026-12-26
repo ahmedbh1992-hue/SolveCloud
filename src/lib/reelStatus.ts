@@ -58,6 +58,14 @@ export function isReelRejected(reel: ReelPost): boolean {
   return reel.status === 'rejected' || reel.moderationStatus === 'rejected';
 }
 
+export function reelNeedsReview(reel: ReelPost): boolean {
+  return (
+    reel.reviewFlag === 'needs_review' ||
+    reel.needsReview === true ||
+    isReelPending(reel)
+  );
+}
+
 /**
  * Single source of truth for whether a reel is paused / not publicly active.
  * Pending and rejected posts are never active in public feeds.

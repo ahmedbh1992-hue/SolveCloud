@@ -8,6 +8,7 @@ import {
   Users,
   Trash2,
   Eye,
+  EyeOff,
   MousePointerClick,
   BadgeCheck,
   Ban,
@@ -24,7 +25,6 @@ import {
   UserMinus,
   Clock,
   CheckCircle2,
-  XCircle,
   Copy,
 } from 'lucide-react';
 import {
@@ -58,8 +58,8 @@ import {
   getReelClickLimit,
   getReelClicks,
   isBannerActive,
-  isReelPending,
   isReelRejected,
+  reelNeedsReview,
 } from '../lib/reelStatus';
 import {
   formatDealCode,
@@ -289,7 +289,7 @@ export function AdminPanel({
   const pendingReels = useMemo(
     () =>
       reels
-        .filter((r) => isReelPending(r))
+        .filter((r) => reelNeedsReview(r))
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
     [reels]
   );
@@ -297,7 +297,7 @@ export function AdminPanel({
   const publishedReels = useMemo(
     () =>
       reels
-        .filter((r) => !isReelPending(r) && !isReelRejected(r))
+        .filter((r) => !isReelRejected(r))
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
     [reels]
   );
@@ -484,6 +484,8 @@ export function AdminPanel({
     const updates: Partial<ReelPost> = {
       status: 'active',
       moderationStatus: 'approved',
+      reviewFlag: 'approved',
+      needsReview: false,
       isHidden: false,
       isPaused: false,
       isBannerActive: true,
@@ -499,8 +501,8 @@ export function AdminPanel({
       }
       onToast(
         lang === 'ar'
-          ? 'تمت الموافقة ونُشر العرض فوراً في الخلاصة العامة'
-          : 'Approved and published immediately to the public feed',
+          ? 'تم اعتماد العرض وإزالة علامة المراجعة'
+          : 'Approved and review flag cleared',
         'success'
       );
     } finally {
@@ -510,8 +512,7 @@ export function AdminPanel({
 
   const handleRejectPendingReel = async (reel: ReelPost) => {
     const updates: Partial<ReelPost> = {
-      status: 'rejected',
-      moderationStatus: 'rejected',
+      status: 'paused',
       isHidden: true,
       isPaused: true,
       isBannerActive: false,
@@ -526,7 +527,7 @@ export function AdminPanel({
         );
       }
       onToast(
-        lang === 'ar' ? 'تم رفض العرض وإبقاؤه مخفياً' : 'Offer rejected and kept hidden',
+        lang === 'ar' ? 'تم إخفاء العرض عن الخلاصة العامة' : 'Offer hidden from public feed',
         'info'
       );
     } finally {
@@ -727,7 +728,7 @@ export function AdminPanel({
   const tabs: { id: AdminPanelTab; label: string; count: number; icon: typeof Handshake; highlight?: boolean }[] = [
     {
       id: 'pending',
-      label: lang === 'ar' ? 'المراجعات المعلقة' : 'Pending Reviews',
+      label: lang === 'ar' ? 'للمراجعة بعد النشر' : 'Post-Publish Review',
       count: pendingReels.length,
       icon: Clock,
       highlight: pendingReels.length > 0,
@@ -845,7 +846,7 @@ export function AdminPanel({
               className="text-start bg-zinc-900/70 hover:bg-zinc-900 border border-amber-500/25 rounded-2xl p-3.5 transition-colors"
             >
               <p className="text-[11px] text-amber-300/90">
-                {lang === 'ar' ? 'مراجعات معلقة' : 'Pending'}
+                {lang === 'ar' ? 'للمراجعة بعد النشر' : 'Post-Publish'}
               </p>
               <p className="text-xl font-bold text-amber-400 font-mono tabular-nums mt-0.5">
                 {pendingReels.length}
@@ -893,8 +894,8 @@ export function AdminPanel({
                   <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
                   <p className="text-sm text-zinc-300 font-medium">
                     {lang === 'ar'
-                      ? 'لا توجد عروض معلقة بانتظار المراجعة حالياً'
-                      : 'No pending offers awaiting review'}
+                      ? 'لا توجد منشورات معلّمة للمراجعة بعد النشر حالياً'
+                      : 'No posts flagged for post-publish review'}
                   </p>
                 </div>
               ) : (
@@ -940,7 +941,22 @@ export function AdminPanel({
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-semibold text-amber-200">
                               <Clock className="w-3 h-3 shrink-0" />
-                              <span>{lang === 'ar' ? 'قيد المراجعة' : 'Pending'}</span>
+                              <span>{lang === 'ar' ? 'للمراجعة بعد النشر' : 'Needs Review'}</span>
+                            </span>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                r.isHidden || r.isPaused || r.status === 'paused' || r.status === 'pending'
+                                  ? 'bg-zinc-800 border-white/15 text-zinc-300'
+                                  : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                              }`}
+                            >
+                              {r.isHidden || r.isPaused || r.status === 'paused' || r.status === 'pending'
+                                ? lang === 'ar'
+                                  ? 'مخفي'
+                                  : 'Hidden'
+                                : lang === 'ar'
+                                ? 'منشور الآن'
+                                : 'Live'}
                             </span>
                             <span
                               dir="ltr"
@@ -1024,7 +1040,7 @@ export function AdminPanel({
                           className="min-h-[36px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                         >
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>{lang === 'ar' ? 'موافقة (Approve)' : 'Approve'}</span>
+                          <span>{lang === 'ar' ? 'اعتماد (إزالة العلامة)' : 'Approve (Clear Flag)'}</span>
                         </button>
 
                         <button
@@ -1033,8 +1049,8 @@ export function AdminPanel({
                           onClick={() => handleRejectPendingReel(r)}
                           className="min-h-[36px] px-3.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 disabled:opacity-50 text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                         >
-                          <XCircle className="w-4 h-4 shrink-0" />
-                          <span>{lang === 'ar' ? 'رفض (Reject)' : 'Reject'}</span>
+                          <EyeOff className="w-4 h-4 shrink-0" />
+                          <span>{lang === 'ar' ? 'إخفاء' : 'Hide'}</span>
                         </button>
 
                         {confirming ? (
