@@ -42,6 +42,7 @@ import {
   getReelMediaInfo,
   isLegacyDefaultReelCover,
 } from '../lib/videoUrl';
+import { getCachedAutoThumbnail } from '../lib/autoThumbnail';
 
 interface ReelsFeedProps {
   reels: ReelPost[];
@@ -515,7 +516,8 @@ export function ReelsFeed({
         const isYouTubeEmbed =
           (mediaInfo.mediaType === 'youtube' || mediaInfo.mediaType === 'shorts') &&
           Boolean(mediaInfo.embedUrl);
-        const fallbackPoster = getReelCoverUrl(reel) || '';
+        const fallbackPoster =
+          getReelCoverUrl(reel) || getCachedAutoThumbnail(reel.videoUrl) || '';
         const isLandscape = Boolean(landscapeVideoMap[reel.id]);
 
         const safeVideoUrl = sanitizeExternalUrl(reel.videoUrl || '');

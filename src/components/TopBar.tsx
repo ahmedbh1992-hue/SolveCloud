@@ -14,6 +14,7 @@ interface TopBarProps {
   backToSearchCode?: string | null;
   highlightSearch?: boolean;
   showSearchHint?: boolean;
+  onToggleLang?: () => void;
 }
 
 export function TopBar({
@@ -25,6 +26,7 @@ export function TopBar({
   backToSearchCode = null,
   highlightSearch = false,
   showSearchHint = false,
+  onToggleLang,
 }: TopBarProps) {
   const t = getTranslations(lang);
 
@@ -160,6 +162,19 @@ export function TopBar({
           <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400 pointer-events-none absolute top-1/2 -translate-y-1/2 end-1.5" />
         </div>
       </div>
+
+      {/* Compact EN / AR language toggle button directly beside Search */}
+      {onToggleLang && (
+        <button
+          type="button"
+          onClick={onToggleLang}
+          aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل إلى العربية'}
+          title={lang === 'ar' ? 'Switch to English (EN)' : 'التبديل إلى العربية (AR)'}
+          className="h-9 sm:h-10 px-2 sm:px-2.5 shrink-0 inline-flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 backdrop-blur-md text-[11px] sm:text-xs font-bold font-mono tracking-wide text-zinc-100 transition-colors focus:outline-none focus:border-white/25"
+        >
+          {lang === 'ar' ? 'EN' : 'AR'}
+        </button>
+      )}
 
       {/* Search / Back to search button */}
       <div className="relative shrink-0">

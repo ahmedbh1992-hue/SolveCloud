@@ -35,7 +35,12 @@ import {
 import { hasAdminAccess, isOwnerUser } from '../lib/roles';
 import { allocateNextDealCode } from '../lib/dealCode';
 import { isPureNumericPrice } from '../lib/price';
-import { parseVideoUrl } from '../lib/videoUrl';
+import { getCloudinaryVideoThumbnailUrl, parseVideoUrl } from '../lib/videoUrl';
+import {
+  captureVideoFrameFromFile,
+  captureVideoFrameFromUrl,
+  saveAutoThumbnailToCache,
+} from '../lib/autoThumbnail';
 import {
   db,
   handleFirestoreError,
@@ -73,8 +78,13 @@ export function PublishModal({
   const [coverImageUrl, setCoverImageUrl] = useState(
     editingReel?.posterUrl && !editingReel.posterUrl.includes('reel_tech_headphones_1797651175739.jpg')
       ? editingReel.posterUrl
+      : editingReel?.thumbnailUrl &&
+        !editingReel.thumbnailUrl.includes('reel_tech_headphones_1797651175739.jpg')
+      ? editingReel.thumbnailUrl
       : ''
   );
+  const [autoCapturedCover, setAutoCapturedCover] = useState<string>('');
+  const [autoPreviewFailed, setAutoPreviewFailed] = useState(false);
   const [productImageUrl, setProductImageUrl] = useState(editingReel?.productImage || '');
   const productTitle = editingReel?.productTitle || '';
   const [productName, setProductName] = useState(editingReel?.productName || '');
@@ -131,6 +141,21 @@ export function PublishModal({
     [productUrl]
   );
   const parsedVideoPreview = useMemo(() => parseVideoUrl(videoUrl), [videoUrl]);
+  const derivedAutoCoverUrl = useMemo(() => {
+    if (!parsedVideoPreview.isValid) return '';
+    if (parsedVideoPreview.youtubeId) {
+      return `https://img.youtube.com/vi/${parsedVideoPreview.youtubeId}/hqdefault.jpg`;
+    }
+    return getCloudinaryVideoThumbnailUrl(parsedVideoPreview.videoUrl, 1) || '';
+  }, [parsedVideoPreview]);
+  const effectiveAutoCoverPreview = useMemo(
+    () => (autoPreviewFailed ? '' : derivedAutoCoverUrl || autoCapturedCover),
+    [autoPreviewFailed, derivedAutoCoverUrl, autoCapturedCover]
+  );
+
+  React.useEffect(() => {
+    setAutoPreviewFailed(false);
+  }, [derivedAutoCoverUrl, autoCapturedCover]);
   const availableCities = useMemo(() => getCitiesByCountry(country), [country]);
   const availableNeighborhoods = useMemo(
     () => getNeighborhoodsByCity(country, city),
@@ -225,6 +250,13 @@ export function PublishModal({
     const controller = new AbortController();
     uploadAbortRef.current = controller;
 
+    // Best-effort local frame capture in parallel so even non-Cloudinary fallback has a cover
+    const framePromise = captureVideoFrameFromFile(file, {
+      seekSeconds: 1,
+      maxWidth: 480,
+      quality: 0.72,
+    }).catch(() => null);
+
     try {
       const res = await uploadToCloudinary(
         file,
@@ -243,6 +275,11 @@ export function PublishModal({
       );
       if (uploadSeqRef.current !== mySeq) return;
       setVideoUrl(res.secureUrl);
+      const capturedFrame = await framePromise;
+      if (uploadSeqRef.current === mySeq && capturedFrame) {
+        setAutoCapturedCover(capturedFrame);
+        saveAutoThumbnailToCache(res.secureUrl, capturedFrame);
+      }
       setRemainingUploads(getRemainingDailyVideoUploads(user.uid));
       onToast(lang === 'ar' ? 'تم رفع الفيديو إلى Cloudinary بنجاح' : 'Video uploaded to Cloudinary');
     } catch (err) {
@@ -348,29 +385,52 @@ export function PublishModal({
     const hasTrustedLink = !safeOfferUrl || isTrustedOfferDomain(safeOfferUrl);
     const shouldFlagForReview = !isAdminPublisher || !hasTrustedLink;
 
-    const resolvedCoverUrl =
-      coverImageUrl.trim() ||
-      (parsedVideo.youtubeId
-        ? `https://img.youtube.com/vi/${parsedVideo.youtubeId}/hqdefault.jpg`
-        : '') ||
-      productImageUrl.trim() ||
-      '';
-    const resolvedProductImageUrl = productImageUrl.trim() || resolvedCoverUrl;
+    const manualCover = coverImageUrl.trim();
+    const cloudinaryAutoCover = getCloudinaryVideoThumbnailUrl(parsedVideo.videoUrl, 1) || '';
+    const youtubeAutoCover = parsedVideo.youtubeId
+      ? `https://img.youtube.com/vi/${parsedVideo.youtubeId}/hqdefault.jpg`
+      : '';
 
-    const cleanPriceText = priceText.trim().slice(0, 48);
-    const numericPurePrice = isPureNumericPrice(cleanPriceText) ? Number(cleanPriceText) : 0;
-
-    const shopFields = {
-      ...(cleanPriceText || editingReel ? { priceLabel: cleanPriceText } : {}),
-      ...(numericPurePrice > 0
-        ? { priceUsd: Number(numericPurePrice.toFixed(2)) }
-        : editingReel?.priceUsd
-        ? { priceUsd: 0 }
-        : {}),
-    };
+    let resolvedCoverUrl = manualCover || youtubeAutoCover || cloudinaryAutoCover || autoCapturedCover || '';
+    if (resolvedCoverUrl && autoCapturedCover && resolvedCoverUrl === autoCapturedCover) {
+      saveAutoThumbnailToCache(parsedVideo.videoUrl, autoCapturedCover);
+    }
 
     setSubmitting(true);
     try {
+      // If still no cover and it's a direct <video> URL, attempt one-shot frame capture (CORS-safe)
+      if (
+        !resolvedCoverUrl &&
+        parsedVideo.mediaType === 'video' &&
+        parsedVideo.videoUrl
+      ) {
+        const liveCaptured = await captureVideoFrameFromUrl(parsedVideo.videoUrl, {
+          seekSeconds: 1,
+          maxWidth: 480,
+          quality: 0.72,
+        }).catch(() => null);
+        if (liveCaptured) {
+          resolvedCoverUrl = liveCaptured;
+          saveAutoThumbnailToCache(parsedVideo.videoUrl, liveCaptured);
+        }
+      }
+
+      if (!resolvedCoverUrl) {
+        resolvedCoverUrl = productImageUrl.trim() || '';
+      }
+      const resolvedProductImageUrl = productImageUrl.trim() || resolvedCoverUrl;
+
+      const cleanPriceText = priceText.trim().slice(0, 48);
+      const numericPurePrice = isPureNumericPrice(cleanPriceText) ? Number(cleanPriceText) : 0;
+
+      const shopFields = {
+        ...(cleanPriceText || editingReel ? { priceLabel: cleanPriceText } : {}),
+        ...(numericPurePrice > 0
+          ? { priceUsd: Number(numericPurePrice.toFixed(2)) }
+          : editingReel?.priceUsd
+          ? { priceUsd: 0 }
+          : {}),
+      };
       if (editingReel) {
         const isTargetOwnerReel =
           editingReel.authorId === 'admin_admin1' ||
@@ -400,6 +460,7 @@ export function PublishModal({
           mediaType: parsedVideo.mediaType,
           embedUrl: parsedVideo.embedUrl,
           posterUrl: resolvedCoverUrl,
+          thumbnailUrl: resolvedCoverUrl,
           productImage: resolvedProductImageUrl,
           productTitle: cleanProductTitle,
           productName: cleanProductName,
@@ -452,6 +513,7 @@ export function PublishModal({
           mediaType: parsedVideo.mediaType,
           embedUrl: parsedVideo.embedUrl,
           posterUrl: resolvedCoverUrl,
+          thumbnailUrl: resolvedCoverUrl,
           caption: cleanCaption,
           country,
           city: country !== 'GLOBAL' && city !== 'ALL' ? city : '',
@@ -691,12 +753,28 @@ export function PublishModal({
                   </p>
                 </div>
               )}
-              {coverImageUrl && coverImageProgress === null && (
+              {coverImageUrl && coverImageProgress === null ? (
                 <img
                   src={coverImageUrl}
                   alt={lang === 'ar' ? 'معاينة الغلاف' : 'Cover preview'}
                   className="w-8 h-8 rounded-lg object-cover border border-white/10"
                 />
+              ) : (
+                effectiveAutoCoverPreview &&
+                coverImageProgress === null && (
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <img
+                      src={effectiveAutoCoverPreview}
+                      alt={lang === 'ar' ? 'معاينة غلاف تلقائي' : 'Auto cover preview'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAutoPreviewFailed(true)}
+                      className="w-7 h-7 rounded-md object-cover border border-white/15 shrink-0"
+                    />
+                    <span className="text-[9px] text-emerald-300/90 font-medium leading-tight">
+                      {lang === 'ar' ? 'غلاف تلقائي' : 'Auto cover'}
+                    </span>
+                  </div>
+                )
               )}
             </label>
           </div>

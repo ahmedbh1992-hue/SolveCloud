@@ -184,9 +184,9 @@ export default function App() {
   const [lang, setLang] = useState<Language>(() => {
     try {
       const saved = localStorage.getItem('solvereels_lang');
-      return saved === 'en' ? 'en' : 'ar';
+      return saved === 'ar' ? 'ar' : 'en';
     } catch {
-      return 'ar';
+      return 'en';
     }
   });
   const t = getTranslations(lang);
@@ -1205,6 +1205,7 @@ export default function App() {
             backToSearchCode={activeTab === 'reels' ? lastSearchCode : null}
             highlightSearch={bioSearchPulse}
             showSearchHint={bioSearchHintVisible}
+            onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
           />
         )}
 

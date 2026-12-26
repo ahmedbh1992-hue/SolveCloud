@@ -12,6 +12,7 @@ import {
 import type { Language, ReelPost } from '../types';
 import { formatCompactNumber, getTranslations } from '../lib/i18n';
 import { USD_TO_MAD_RATE } from '../lib/firebase';
+import { ReelCoverImage } from './ReelCoverImage';
 
 interface ShopViewProps {
   reels: ReelPost[];
@@ -194,11 +195,12 @@ export function ShopView({
                       onClick={() => onSelectProduct(reel)}
                       className="w-full h-full block text-start"
                     >
-                      <img
-                        src={reel.productImage || reel.posterUrl}
-                        alt={reel.productTitle}
-                        referrerPolicy="no-referrer"
+                      <ReelCoverImage
+                        reel={reel}
+                        alt={reel.productTitle || reel.caption || 'Product'}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        fallbackClassName="w-full h-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center text-zinc-400"
+                        iconClassName="w-6 h-6"
                       />
                     </button>
 

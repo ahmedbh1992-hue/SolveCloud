@@ -94,6 +94,7 @@ import { formatDealCode, normalizeDealCode, parseDealSearchQuery } from '../lib/
 import { getDomainName, sanitizeExternalUrl } from '../lib/linkVerifier';
 import { getSafeSeoCoverUrl } from '../lib/seoCover';
 import { getReelCoverUrl } from '../lib/videoUrl';
+import { ReelCoverImage } from './ReelCoverImage';
 
 interface ProfileViewProps {
   lang: Language;
@@ -180,6 +181,7 @@ export function ProfileView({
   const [publicTab, setPublicTab] = useState<'reels' | 'seo'>('reels');
   const [myReelsQuery, setMyReelsQuery] = useState('');
   const [publicReelsQuery, setPublicReelsQuery] = useState('');
+  const [resolvedCoverMap, setResolvedCoverMap] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setPublicTab('reels');
@@ -1090,20 +1092,12 @@ export function ProfileView({
                           onClick={() => onOpenReelInFeed(r.id)}
                           className="group absolute inset-0 w-full h-full rounded-2xl overflow-hidden bg-zinc-900 border border-white/10 hover:border-white/25 transition-colors text-start"
                         >
-                          {getReelCoverUrl(r) ? (
-                            <img
-                              src={getReelCoverUrl(r)!}
-                              alt={r.productTitle || r.caption || 'Video'}
-                              referrerPolicy="no-referrer"
-                              className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300"
-                            />
-                          ) : (
-                            <div className="absolute inset-0 bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center">
-                              <div className="w-11 h-11 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-zinc-400">
-                                <Film className="w-5 h-5" />
-                              </div>
-                            </div>
-                          )}
+                          <ReelCoverImage
+                            reel={r}
+                            alt={r.productTitle || r.caption || 'Video'}
+                            className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300"
+                            fallbackClassName="absolute inset-0 bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center"
+                          />
                           {/* Top readability vignette + strong bottom gradient behind counters */}
                           <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/55 to-transparent" />
                           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/95 via-black/60 to-transparent" />
@@ -1911,20 +1905,17 @@ export function ProfileView({
                           onClick={() => onOpenReelInFeed(r.id)}
                           className="group absolute inset-0 w-full h-full rounded-2xl overflow-hidden bg-zinc-900 border border-white/10 hover:border-white/25 transition-colors text-start"
                         >
-                          {getReelCoverUrl(r) ? (
-                            <img
-                              src={getReelCoverUrl(r)!}
-                              alt={r.productTitle || r.caption || 'Video'}
-                              referrerPolicy="no-referrer"
-                              className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300"
-                            />
-                          ) : (
-                            <div className="absolute inset-0 bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center pb-8">
-                              <div className="w-11 h-11 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-zinc-400">
-                                <Film className="w-5 h-5" />
-                              </div>
-                            </div>
-                          )}
+                          <ReelCoverImage
+                            reel={r}
+                            alt={r.productTitle || r.caption || 'Video'}
+                            className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300"
+                            fallbackClassName="absolute inset-0 bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center pb-8"
+                            onHasCoverChange={(hasCover) => {
+                              setResolvedCoverMap((prev) =>
+                                prev[r.id] === hasCover ? prev : { ...prev, [r.id]: hasCover }
+                              );
+                            }}
+                          />
                           {/* Top readability vignette + strong bottom gradient behind counters */}
                           <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/55 to-transparent" />
                           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/95 via-black/60 to-transparent" />
@@ -1947,7 +1938,7 @@ export function ProfileView({
                           </div>
                         </button>
 
-                        {!getReelCoverUrl(r) && (
+                        {!(resolvedCoverMap[r.id] ?? Boolean(getReelCoverUrl(r))) && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2034,6 +2025,23 @@ export function ProfileView({
                               >
                                 <Edit3 className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                                 <span className="truncate">{t.editReel}</span>
+                              </button>
+
+                              {/* Change Cover (always accessible to override auto-generated cover) */}
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setConfirmDeleteId(null);
+                                  onEditReel(r);
+                                }}
+                                className="w-full h-8 px-2.5 rounded-xl hover:bg-emerald-500/15 text-xs font-medium text-emerald-200 flex items-center gap-2 transition-colors"
+                              >
+                                <Film className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                                <span className="truncate">
+                                  {lang === 'ar' ? 'تغيير الغلاف' : 'Change Cover'}
+                                </span>
                               </button>
 
                               {/* Pause / Resume (hidden for pending/rejected so authors cannot self-approve) */}
@@ -2198,18 +2206,12 @@ export function ProfileView({
                   onClick={() => onOpenReelInFeed(r.id)}
                   className="relative aspect-[9/15] rounded-2xl overflow-hidden bg-zinc-900/70 border border-white/10 text-start"
                 >
-                  {getReelCoverUrl(r) ? (
-                    <img
-                      src={getReelCoverUrl(r)!}
-                      alt={r.productTitle}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-center"
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center text-zinc-400">
-                      <Film className="w-5 h-5" />
-                    </div>
-                  )}
+                  <ReelCoverImage
+                    reel={r}
+                    alt={r.productTitle || r.caption || 'Video'}
+                    className="w-full h-full object-cover object-center"
+                    fallbackClassName="w-full h-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center text-zinc-400"
+                  />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
                   <p className="absolute bottom-2.5 inset-x-2.5 text-xs font-semibold text-white line-clamp-2">
                     {r.productTitle}

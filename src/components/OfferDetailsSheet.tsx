@@ -35,11 +35,7 @@ import {
   isBannerActive,
   isReelOwner,
 } from '../lib/reelStatus';
-import {
-  getReelCoverUrl,
-  getYouTubeThumbnailFromReel,
-  isLegacyDefaultReelCover,
-} from '../lib/videoUrl';
+import { ReelCoverImage } from './ReelCoverImage';
 import {
   blockVignetteTemporarily,
   registerAdBypassAction,
@@ -81,7 +77,6 @@ export function OfferDetailsSheet({
   const [copiedDealCode, setCopiedDealCode] = useState(false);
   const [copiedDealLink, setCopiedDealLink] = useState(false);
   const [clicksPopoverOpen, setClicksPopoverOpen] = useState(false);
-  const [imageCandidateIdx, setImageCandidateIdx] = useState(0);
   const [popoverCoords, setPopoverCoords] = useState<{ bottom: number; left: number; width: number }>({
     bottom: 0,
     left: 12,
@@ -106,7 +101,6 @@ export function OfferDetailsSheet({
     setCopiedDealCode(false);
     setCopiedDealLink(false);
     setClicksPopoverOpen(false);
-    setImageCandidateIdx(0);
   }, [reel?.id]);
 
   useEffect(() => {
@@ -337,41 +331,15 @@ export function OfferDetailsSheet({
         <div ref={sheetBodyRef} className="overflow-y-auto px-3.5 py-2 space-y-2 flex-1">
           {/* Image + Title + Description (unified with bottom promo banner source) */}
           <div className="flex items-start gap-2.5">
-            {(() => {
-              const rawCandidates = [
-                getReelCoverUrl(reel),
-                (reel.posterUrl || '').trim(),
-                getYouTubeThumbnailFromReel(reel),
-                (reel.productImage || '').trim(),
-              ];
-              const candidates: string[] = [];
-              for (const url of rawCandidates) {
-                if (!url) continue;
-                if (!reel.isShowcase && isLegacyDefaultReelCover(url)) continue;
-                if (!candidates.includes(url)) candidates.push(url);
-              }
-              const activeSrc = candidates[imageCandidateIdx] || '';
-              if (!activeSrc) {
-                return (
-                  <div className="w-16 h-16 rounded-xl border border-white/10 shrink-0 bg-zinc-900 flex items-center justify-center text-zinc-400">
-                    <Play className="w-6 h-6" />
-                  </div>
-                );
-              }
-              return (
-                <img
-                  src={activeSrc}
-                  alt={reel.productTitle || (lang === 'ar' ? 'عرض موثّق' : 'Verified Offer')}
-                  referrerPolicy="no-referrer"
-                  onError={() =>
-                    setImageCandidateIdx((prev) =>
-                      prev < candidates.length ? prev + 1 : prev
-                    )
-                  }
-                  className="w-16 h-16 rounded-xl object-cover border border-white/10 shrink-0 bg-zinc-950"
-                />
-              );
-            })()}
+            <div className="w-16 h-16 rounded-xl overflow-hidden border border-white/10 shrink-0 bg-zinc-950">
+              <ReelCoverImage
+                reel={reel}
+                alt={reel.productTitle || (lang === 'ar' ? 'عرض موثّق' : 'Verified Offer')}
+                className="w-full h-full object-cover"
+                fallbackClassName="w-full h-full bg-zinc-900 flex items-center justify-center text-zinc-400"
+                iconClassName="w-5 h-5"
+              />
+            </div>
             <div className="min-w-0 flex-1 space-y-1 text-start">
               <h2 className="text-sm font-bold text-white leading-tight line-clamp-2">
                 {reel.productTitle || (lang === 'ar' ? 'عرض موثّق' : 'Verified Offer')}

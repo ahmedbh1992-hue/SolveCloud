@@ -16,6 +16,7 @@ import { formatCompactNumber, getTranslations } from '../lib/i18n';
 import { getLinkCategoryLabel } from '../lib/linkVerifier';
 import { USD_TO_MAD_RATE } from '../lib/firebase';
 import { UserAvatar } from './UserAvatar';
+import { ReelCoverImage } from './ReelCoverImage';
 
 interface ProductSheetProps {
   reel: ReelPost | null;
@@ -97,12 +98,15 @@ export function ProductSheet({
         {/* Scrollable Content */}
         <div className="overflow-y-auto p-4 sm:p-5 space-y-5 flex-1">
           <div className="flex gap-4 items-start">
-            <img
-              src={reel.productImage || reel.posterUrl}
-              alt={reel.productTitle}
-              referrerPolicy="no-referrer"
-              className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border border-white/10 shrink-0 bg-zinc-800"
-            />
+            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border border-white/10 shrink-0 bg-zinc-800">
+              <ReelCoverImage
+                reel={reel}
+                alt={reel.productTitle || reel.caption || 'Product'}
+                className="w-full h-full object-cover"
+                fallbackClassName="w-full h-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center text-zinc-400"
+                iconClassName="w-6 h-6"
+              />
+            </div>
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-2xl font-bold text-white font-mono tabular-nums">

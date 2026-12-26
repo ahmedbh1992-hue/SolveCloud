@@ -61,6 +61,7 @@ export interface ReelPost {
   mediaType?: MediaType;
   embedUrl?: string;
   posterUrl?: string;
+  thumbnailUrl?: string;
   caption: string;
   country: string; // ISO code or 'GLOBAL'
   city?: string;

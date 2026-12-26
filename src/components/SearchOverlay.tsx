@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, X, ShieldCheck, Play, Film } from 'lucide-react';
+import { Search, X, ShieldCheck, Play } from 'lucide-react';
 import type { Language, ReelPost } from '../types';
 import { getTranslations, formatCompactNumber } from '../lib/i18n';
 import { getCountryByCode } from '../lib/countries';
 import { formatDealCode, normalizeDealCode, parseDealSearchQuery } from '../lib/dealCode';
-import { getReelCoverUrl } from '../lib/videoUrl';
+import { ReelCoverImage } from './ReelCoverImage';
 
 interface SearchOverlayProps {
   open: boolean;
@@ -190,18 +190,13 @@ export function SearchOverlay({
                   onClick={() => jumpToReel(reel)}
                   className="group relative aspect-[9/15] rounded-2xl overflow-hidden bg-zinc-900/70 border border-white/10 hover:border-white/20 text-start transition-colors"
                 >
-                  {getReelCoverUrl(reel) ? (
-                    <img
-                      src={getReelCoverUrl(reel)!}
-                      alt={reel.productTitle}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center text-zinc-400">
-                      <Film className="w-6 h-6" />
-                    </div>
-                  )}
+                  <ReelCoverImage
+                    reel={reel}
+                    alt={reel.productTitle || reel.caption || 'Video'}
+                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                    fallbackClassName="w-full h-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center text-zinc-400"
+                    iconClassName="w-6 h-6"
+                  />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent" />
                   <div className="absolute top-2 start-2 flex items-center gap-1 text-[11px] text-white/90 bg-black/55 backdrop-blur-sm border border-white/10 px-2 py-0.5 rounded-full">
                     <span>{country.flag}</span>

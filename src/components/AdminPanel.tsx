@@ -68,6 +68,7 @@ import {
   parseDealSearchQuery,
 } from '../lib/dealCode';
 import { buildYouTubeIframeSrc, getReelCoverUrl, getReelMediaInfo } from '../lib/videoUrl';
+import { ReelCoverImage } from './ReelCoverImage';
 import { formatPriceDisplay } from '../lib/price';
 import {
   OWNER_UID,
@@ -900,7 +901,6 @@ export function AdminPanel({
                 </div>
               ) : (
                 pendingReels.map((r) => {
-                  const coverUrl = getReelCoverUrl(r);
                   const codeLabel = formatDealCode(r.dealCode) || '—';
                   const priceText = formatPriceDisplay(r) || '—';
                   const fullUrl = (r.productUrl || '').trim();
@@ -916,18 +916,13 @@ export function AdminPanel({
                       <div className="flex flex-col sm:flex-row gap-3.5">
                         {/* Cover image */}
                         <div className="relative w-24 h-32 sm:w-20 sm:h-28 rounded-xl overflow-hidden bg-zinc-950 border border-white/10 shrink-0">
-                          {coverUrl ? (
-                            <img
-                              src={coverUrl}
-                              alt={r.productTitle || r.caption || 'Cover'}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-zinc-500">
-                              <Film className="w-6 h-6" />
-                            </div>
-                          )}
+                          <ReelCoverImage
+                            reel={r}
+                            alt={r.productTitle || r.caption || 'Cover'}
+                            className="w-full h-full object-cover"
+                            fallbackClassName="w-full h-full flex items-center justify-center text-zinc-500"
+                            iconClassName="w-6 h-6"
+                          />
                           <span
                             dir="ltr"
                             className="absolute top-1.5 start-1.5 px-1.5 py-0.5 rounded-md bg-sky-600/95 border border-sky-300/60 text-[10px] font-black text-white font-mono tabular-nums leading-none"
@@ -1261,18 +1256,13 @@ export function AdminPanel({
                           aria-label={lang === 'ar' ? 'مشاهدة الفيديو' : 'Watch video'}
                           className="relative group w-12 h-16 rounded-xl overflow-hidden bg-zinc-950 border border-white/10 hover:border-emerald-400/50 shrink-0 transition-colors"
                         >
-                          {r.posterUrl || r.productImage ? (
-                            <img
-                              src={r.posterUrl || r.productImage}
-                              alt={r.productTitle || r.caption || 'Reel'}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-zinc-600">
-                              <Film className="w-5 h-5" />
-                            </div>
-                          )}
+                          <ReelCoverImage
+                            reel={r}
+                            alt={r.productTitle || r.caption || 'Reel'}
+                            className="w-full h-full object-cover"
+                            fallbackClassName="w-full h-full flex items-center justify-center text-zinc-600"
+                            iconClassName="w-5 h-5"
+                          />
                           <span className="absolute inset-0 bg-black/35 group-hover:bg-black/50 flex items-center justify-center transition-colors">
                             <Play className="w-4 h-4 text-white fill-white/90" />
                           </span>
@@ -1808,7 +1798,7 @@ export function AdminPanel({
                   ) : safeVideo ? (
                     <video
                       src={safeVideo}
-                      poster={previewReel.posterUrl || previewReel.productImage || undefined}
+                      poster={getReelCoverUrl(previewReel) || undefined}
                       controls
                       autoPlay
                       playsInline
