@@ -497,7 +497,9 @@ export function ReelsFeed({
         const reelPaused = isReelPaused(reel);
         const safeOfferUrl = sanitizeExternalUrl(reel.productUrl || '');
         const offerHostname = safeOfferUrl ? getDomainName(safeOfferUrl) : null;
-        const platformName = safeOfferUrl ? getPlatformName(safeOfferUrl) : null;
+        const manualPlatform = (reel.sourcePlatform || '').trim();
+        const platformName =
+          manualPlatform || (safeOfferUrl ? getPlatformName(safeOfferUrl) : null);
         const faviconUrl =
           offerHostname && !failedFavicons[offerHostname]
             ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(offerHostname)}&sz=64`
@@ -1059,13 +1061,13 @@ export function ReelsFeed({
                           <BadgeCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         </span>
 
-                        {offerHostname && platformName && (
+                        {platformName && (
                           <span
                             dir="ltr"
-                            title={offerHostname}
+                            title={offerHostname || platformName}
                             className="inline-flex items-center gap-1 min-w-0 text-[11px] sm:text-xs font-medium text-zinc-200 whitespace-nowrap leading-none"
                           >
-                            {faviconUrl ? (
+                            {faviconUrl && offerHostname ? (
                               <img
                                 src={faviconUrl}
                                 alt=""

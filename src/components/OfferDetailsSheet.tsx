@@ -22,6 +22,7 @@ import { formatReelLocation } from '../data/locations';
 import {
   getDomainName,
   getLinkCategoryLabel,
+  getPlatformName,
   resolveReelProductName,
   sanitizeExternalUrl,
 } from '../lib/linkVerifier';
@@ -160,6 +161,9 @@ export function OfferDetailsSheet({
 
   const safeOfferUrl = sanitizeExternalUrl(reel.productUrl || '');
   const domainName = getDomainName(reel.productUrl || '');
+  const sourcePlatformLabel =
+    (reel.sourcePlatform || '').trim() ||
+    (safeOfferUrl ? getPlatformName(safeOfferUrl) : null);
   const totalRemainingClicks = getReelClicks(reel);
   const clickLimit = getReelClickLimit(reel);
   const bannerEnabled = isBannerActive(reel);
@@ -285,7 +289,11 @@ export function OfferDetailsSheet({
             )}
             <div className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-medium min-w-0">
               <ShieldCheck className="w-3 h-3 shrink-0" />
-              {domainName ? (
+              {sourcePlatformLabel ? (
+                <span dir="ltr" className="truncate font-semibold" title={domainName || sourcePlatformLabel}>
+                  {sourcePlatformLabel}
+                </span>
+              ) : domainName ? (
                 <span dir="ltr" className="truncate font-mono">
                   {domainName}
                 </span>

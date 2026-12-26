@@ -2,7 +2,9 @@ import type { LinkCategory, LinkVerificationResult } from '../types';
 
 const STORE_DOMAINS = [
   'amazon.',
+  'link.amazon',
   'amzn.to',
+  'amzn.',
   'noon.com',
   'aliexpress.',
   'alibaba.',
@@ -133,7 +135,25 @@ const MULTI_PART_SECOND_LEVEL = new Set([
 ]);
 
 export function getPlatformName(rawUrl: string): string | null {
-  const host = getDomainName(rawUrl);
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+
+  const lowerRaw = trimmed.toLowerCase();
+  const host = getDomainName(trimmed);
+
+  // Match Amazon direct, link.amazon, and amzn short/regional domains before generic segment parsing
+  const sourceToCheck = host || lowerRaw;
+  if (
+    sourceToCheck.includes('link.amazon') ||
+    sourceToCheck.includes('amazon') ||
+    sourceToCheck === 'amzn.to' ||
+    sourceToCheck.startsWith('amzn.') ||
+    sourceToCheck.includes('.amzn.') ||
+    /(^|\/\/|\.)amzn(\/|$|\.)/i.test(lowerRaw)
+  ) {
+    return 'Amazon';
+  }
+
   if (!host) return null;
 
   if (host === 'play.google.com') return 'Google Play';

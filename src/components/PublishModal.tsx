@@ -27,6 +27,7 @@ import {
 } from '../lib/cloudinary';
 import {
   extractProductNameFromUrl,
+  getPlatformName,
   isTrustedOfferDomain,
   sanitizeExternalUrl,
   verifyOfferLink,
@@ -78,6 +79,7 @@ export function PublishModal({
   const productTitle = editingReel?.productTitle || '';
   const [productName, setProductName] = useState(editingReel?.productName || '');
   const [productUrl, setProductUrl] = useState(editingReel?.productUrl || '');
+  const [sourcePlatform, setSourcePlatform] = useState(editingReel?.sourcePlatform || '');
   const [promoCode, setPromoCode] = useState(editingReel?.promoCode || '');
   const [country, setCountry] = useState(editingReel?.country || 'GLOBAL');
   const [city, setCity] = useState(editingReel?.city || 'ALL');
@@ -122,6 +124,10 @@ export function PublishModal({
   const verification = useMemo(() => verifyOfferLink(productUrl), [productUrl]);
   const autoExtractedProductName = useMemo(
     () => extractProductNameFromUrl(productUrl),
+    [productUrl]
+  );
+  const autoDetectedPlatform = useMemo(
+    () => getPlatformName(productUrl) || '',
     [productUrl]
   );
   const parsedVideoPreview = useMemo(() => parseVideoUrl(videoUrl), [videoUrl]);
@@ -337,6 +343,7 @@ export function PublishModal({
     const cleanCaption = caption.trim().slice(0, 400);
     const cleanProductTitle = productTitle.trim().slice(0, 80);
     const cleanProductName = productName.trim().slice(0, 80);
+    const cleanSourcePlatform = sourcePlatform.trim().slice(0, 40);
     const hasOffer = Boolean(safeOfferUrl || cleanProductTitle || cleanProductName);
     const hasTrustedLink = !safeOfferUrl || isTrustedOfferDomain(safeOfferUrl);
     const shouldFlagForReview = !isAdminPublisher || !hasTrustedLink;
@@ -397,6 +404,7 @@ export function PublishModal({
           productTitle: cleanProductTitle,
           productName: cleanProductName,
           productUrl: safeOfferUrl,
+          sourcePlatform: cleanSourcePlatform,
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
           country,
           city: country !== 'GLOBAL' && city !== 'ALL' ? city : '',
@@ -456,6 +464,7 @@ export function PublishModal({
           promoCode: promoCode.trim().toUpperCase().slice(0, 24),
           dealCode: autoDealCode,
           productUrl: safeOfferUrl,
+          ...(cleanSourcePlatform ? { sourcePlatform: cleanSourcePlatform } : {}),
           linkType: hasOffer ? verification.category : 'unverified',
           isVerifiedLink: hasOffer ? verification.isVerified && hasTrustedLink : false,
           ...shopFields,
@@ -981,6 +990,33 @@ export function PublishModal({
                       {lang === 'ar'
                         ? `الاسم المستخرج تلقائياً: ${autoExtractedProductName}`
                         : `Auto-detected: ${autoExtractedProductName}`}
+                    </p>
+                  )}
+                </div>
+
+                {/* 1c. Source Platform (optional override) */}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-400">
+                    {lang === 'ar'
+                      ? 'مصدر العرض / المنصة (اختياري)'
+                      : 'Source Platform (optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={sourcePlatform}
+                    onChange={(e) => setSourcePlatform(e.target.value)}
+                    placeholder={
+                      autoDetectedPlatform ||
+                      (lang === 'ar' ? 'مثال: Amazon أو AliExpress أو Temu' : 'e.g. Amazon, AliExpress, Temu')
+                    }
+                    className="w-full min-h-[40px] bg-white/[0.04] border border-white/10 rounded-xl px-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25 transition-colors"
+                  />
+                  {autoDetectedPlatform && !sourcePlatform.trim() && (
+                    <p className="text-[10px] text-zinc-400 truncate">
+                      {lang === 'ar'
+                        ? `المصدر المكتشف تلقائياً: ${autoDetectedPlatform}`
+                        : `Auto-detected source: ${autoDetectedPlatform}`}
                     </p>
                   )}
                 </div>

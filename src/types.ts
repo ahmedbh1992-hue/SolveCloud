@@ -72,6 +72,7 @@ export interface ReelPost {
   promoCode?: string;
   dealCode?: string;
   productUrl: string;
+  sourcePlatform?: string;
   linkType: LinkCategory;
   isVerifiedLink: boolean;
   // TikTok Shop fields (optional so existing Firestore docs remain valid)
