@@ -1,6 +1,7 @@
 import { X, Settings, Globe, Share2, FileText } from 'lucide-react';
 import type { Language, LegalDocType } from '../types';
 import { getTranslations } from '../lib/i18n';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   open: boolean;
@@ -86,6 +87,9 @@ export function SettingsModal({
               </button>
             </div>
           </div>
+
+          {/* Install App (PWA) */}
+          <PWAInstallButton lang={lang} onInstalled={onClose} />
 
           {/* Share App */}
           <button
