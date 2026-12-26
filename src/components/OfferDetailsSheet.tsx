@@ -39,6 +39,10 @@ import {
   getYouTubeThumbnailFromReel,
   isLegacyDefaultReelCover,
 } from '../lib/videoUrl';
+import {
+  blockVignetteTemporarily,
+  registerAdBypassAction,
+} from '../lib/monetagVignette';
 
 interface OfferDetailsSheetProps {
   reel: ReelPost | null;
@@ -228,6 +232,27 @@ export function OfferDetailsSheet({
     onCopyDealLink?.(dealDeepLink);
     setCopiedDealLink(true);
     window.setTimeout(() => setCopiedDealLink(false), 1800);
+  };
+
+  const handleAdminEscrowAction = () => {
+    blockVignetteTemporarily(2500);
+    onClose();
+    onRequestEscrow?.(reel);
+  };
+
+  const handleVisitLinkAction = () => {
+    blockVignetteTemporarily(2500);
+    onVisitOffer(reel, false, true);
+  };
+
+  const handleContactAdminAction = () => {
+    blockVignetteTemporarily(2500);
+    onClose();
+    onContactAdminActivation?.(reel);
+  };
+
+  const bindBypassRef = (action: () => void) => (el: HTMLElement | null) => {
+    if (el) registerAdBypassAction(el, action);
   };
 
   return (
@@ -450,6 +475,8 @@ export function OfferDetailsSheet({
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
+                  data-ad-bypass="true"
+                  ref={bindBypassRef(handleCopyDealCode)}
                   onClick={handleCopyDealCode}
                   className="h-8 inline-flex items-center justify-center gap-1.5 px-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[11px] sm:text-xs font-medium text-zinc-100 transition-colors whitespace-nowrap"
                 >
@@ -467,6 +494,8 @@ export function OfferDetailsSheet({
                 </button>
                 <button
                   type="button"
+                  data-ad-bypass="true"
+                  ref={bindBypassRef(handleCopyDealLink)}
                   onClick={handleCopyDealLink}
                   className="h-8 inline-flex items-center justify-center gap-1.5 px-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[11px] sm:text-xs font-medium text-zinc-100 transition-colors whitespace-nowrap"
                 >
@@ -596,10 +625,9 @@ export function OfferDetailsSheet({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  onClose();
-                  onContactAdminActivation?.(reel);
-                }}
+                data-ad-bypass="true"
+                ref={bindBypassRef(handleContactAdminAction)}
+                onClick={handleContactAdminAction}
                 className="w-full h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-zinc-950 text-xs sm:text-sm font-bold shadow-lg shadow-emerald-500/20 transition-all whitespace-nowrap"
               >
                 <MessageSquare className="w-4 h-4 shrink-0" />
@@ -622,10 +650,9 @@ export function OfferDetailsSheet({
           <div className={`grid gap-2 overflow-visible ${safeOfferUrl ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <button
               type="button"
-              onClick={() => {
-                onClose();
-                onRequestEscrow?.(reel);
-              }}
+              data-ad-bypass="true"
+              ref={bindBypassRef(handleAdminEscrowAction)}
+              onClick={handleAdminEscrowAction}
               className="w-full h-11 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap"
             >
               <ShieldCheck className="w-4 h-4 shrink-0" />
@@ -646,7 +673,9 @@ export function OfferDetailsSheet({
                     href={safeOfferUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => onVisitOffer(reel, false, true)}
+                    data-ad-bypass="true"
+                    ref={bindBypassRef(handleVisitLinkAction)}
+                    onClick={handleVisitLinkAction}
                     className="w-full h-11 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-400 hover:to-rose-500 text-white text-xs sm:text-sm font-semibold shadow-lg shadow-rose-500/20 transition-all whitespace-nowrap"
                   >
                     <span>{lang === 'ar' ? 'زيارة رابط' : 'Visit Link'}</span>

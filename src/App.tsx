@@ -51,6 +51,7 @@ import {
   isBioSearchEntry,
   markFirstOfferSheetOpened,
   recordVideoSwipeAndMaybeShowVignette,
+  setOfferSheetOpenFlag,
   suppressVignetteBriefly,
 } from './lib/monetagVignette';
 import { getTranslations } from './lib/i18n';
@@ -990,12 +991,14 @@ export default function App() {
 
   // Keep Monetag Vignette guard flags fresh without recreating observer callbacks
   useEffect(() => {
+    const isOfferOpen = Boolean(offerSheetReelId);
+    setOfferSheetOpenFlag(isOfferOpen);
     if (offerSheetReelId) {
       markFirstOfferSheetOpened();
     }
     vignetteGuardsRef.current = {
       isSearching: searchOpen,
-      isOfferSheetOpen: Boolean(offerSheetReelId),
+      isOfferSheetOpen: isOfferOpen,
       isOtherModalOpen: Boolean(
         commentsReel ||
           reportReel ||

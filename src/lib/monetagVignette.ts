@@ -19,8 +19,82 @@ const VIGNETTE_STORAGE_KEYS = {
   suppressUntil: 'hd_vignette_suppress_until',
 } as const;
 
+declare global {
+  interface Window {
+    __HD_BLOCK_VIGNETTE__?: boolean;
+    __HD_BLOCK_VIGNETTE_TIMER__?: number;
+    __HD_OFFER_SHEET_OPEN__?: boolean;
+  }
+}
+
 const VIGNETTE_SCRIPT_ID = 'monetag-vignette-script';
 const VIGNETTE_SCRIPT_ATTR = 'data-monetag-vignette';
+const DEFAULT_BYPASS_BLOCK_MS = 2500;
+
+const bypassActions = new WeakMap<Element, () => void>();
+let bypassGuardInstalled = false;
+
+export function registerAdBypassAction(el: Element | null, action: (() => void) | null): void {
+  if (!el) return;
+  if (action) {
+    bypassActions.set(el, action);
+  } else {
+    bypassActions.delete(el);
+  }
+}
+
+export function blockVignetteTemporarily(durationMs: number = DEFAULT_BYPASS_BLOCK_MS): void {
+  if (typeof window === 'undefined') return;
+  window.__HD_BLOCK_VIGNETTE__ = true;
+  if (typeof window.__HD_BLOCK_VIGNETTE_TIMER__ === 'number') {
+    window.clearTimeout(window.__HD_BLOCK_VIGNETTE_TIMER__);
+  }
+  window.__HD_BLOCK_VIGNETTE_TIMER__ = window.setTimeout(() => {
+    window.__HD_BLOCK_VIGNETTE__ = false;
+    window.__HD_BLOCK_VIGNETTE_TIMER__ = undefined;
+  }, Math.max(0, durationMs));
+  suppressVignetteBriefly(Math.max(durationMs, 15000));
+}
+
+export function setOfferSheetOpenFlag(open: boolean): void {
+  if (typeof window === 'undefined') return;
+  window.__HD_OFFER_SHEET_OPEN__ = open;
+}
+
+export function isVignetteBlocked(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(window.__HD_BLOCK_VIGNETTE__ || window.__HD_OFFER_SHEET_OPEN__);
+}
+
+/**
+ * Installs a capture-phase click listener on window BEFORE any third-party ad script
+ * can intercept clicks on offer action buttons ([data-ad-bypass="true"]).
+ * Stops immediate propagation so Monetag never sees the click, raises
+ * window.__HD_BLOCK_VIGNETTE__ for 2.5s, and runs the element's registered handler directly
+ * (while preserving native <a target="_blank"> navigation).
+ */
+export function installVignetteBypassClickGuard(): void {
+  if (bypassGuardInstalled || typeof window === 'undefined') return;
+  bypassGuardInstalled = true;
+
+  const handleCaptureClick = (event: MouseEvent) => {
+    const rawTarget = event.target;
+    if (!(rawTarget instanceof Element)) return;
+    const bypassEl = rawTarget.closest('[data-ad-bypass="true"]');
+    if (!bypassEl) return;
+
+    blockVignetteTemporarily(DEFAULT_BYPASS_BLOCK_MS);
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    const action = bypassActions.get(bypassEl);
+    if (action) {
+      action();
+    }
+  };
+
+  window.addEventListener('click', handleCaptureClick, true);
+}
 
 export function isBioSearchEntry(): boolean {
   try {
@@ -171,6 +245,7 @@ export function shouldTriggerVignette(
   ctx: VignetteGuardContext
 ): boolean {
   if (!vignetteConfig.enabled) return false;
+  if (isVignetteBlocked()) return false;
   if (ctx.isBioEntry) return false;
   if (ctx.isSearching) return false;
   if (ctx.isOfferSheetOpen) return false;
@@ -211,6 +286,7 @@ export function shouldTriggerVignette(
 
 export function injectVignetteScript(): boolean {
   if (typeof document === 'undefined') return false;
+  if (isVignetteBlocked()) return false;
   if (hasActiveVignetteScript()) return false;
 
   const mountTarget = document.head || document.body || document.documentElement;
