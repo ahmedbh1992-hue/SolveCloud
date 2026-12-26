@@ -23,7 +23,7 @@ import { db } from '../lib/firebase';
 import { formatCompactNumber, getTranslations } from '../lib/i18n';
 import {
   getDomainName,
-  getPlatformName,
+  resolveOfferSourcePlatform,
   resolveReelProductName,
   sanitizeExternalUrl,
 } from '../lib/linkVerifier';
@@ -103,6 +103,7 @@ export function ReelsFeed({
   const [pausedMap, setPausedMap] = useState<Record<string, boolean>>({});
   const [autoplayFailedMap, setAutoplayFailedMap] = useState<Record<string, boolean>>({});
   const [videoErrorMap, setVideoErrorMap] = useState<Record<string, boolean>>({});
+  const [landscapeVideoMap, setLandscapeVideoMap] = useState<Record<string, boolean>>({});
   const [heartPopId, setHeartPopId] = useState<string | null>(null);
   const [failedFavicons, setFailedFavicons] = useState<Record<string, boolean>>({});
   const [authorAvatars, setAuthorAvatars] = useState<Record<string, string>>({});
@@ -497,9 +498,9 @@ export function ReelsFeed({
         const reelPaused = isReelPaused(reel);
         const safeOfferUrl = sanitizeExternalUrl(reel.productUrl || '');
         const offerHostname = safeOfferUrl ? getDomainName(safeOfferUrl) : null;
-        const manualPlatform = (reel.sourcePlatform || '').trim();
-        const platformName =
-          manualPlatform || (safeOfferUrl ? getPlatformName(safeOfferUrl) : null);
+        const offerSource = resolveOfferSourcePlatform(reel);
+        const platformName = offerSource.label;
+        const isAmazonSource = offerSource.isAmazon;
         const faviconUrl =
           offerHostname && !failedFavicons[offerHostname]
             ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(offerHostname)}&sz=64`
@@ -515,6 +516,7 @@ export function ReelsFeed({
           (mediaInfo.mediaType === 'youtube' || mediaInfo.mediaType === 'shorts') &&
           Boolean(mediaInfo.embedUrl);
         const fallbackPoster = getReelCoverUrl(reel) || '';
+        const isLandscape = Boolean(landscapeVideoMap[reel.id]);
 
         const safeVideoUrl = sanitizeExternalUrl(reel.videoUrl || '');
         const initialYtMute = Object.prototype.hasOwnProperty.call(ytInitialMuteRef.current, reel.id)
@@ -594,13 +596,41 @@ export function ReelsFeed({
                       className="w-full h-full border-0"
                     />
                   ) : (
-                    <div className="relative w-full h-full">
+                    <div
+                      className={`relative w-full h-full ${
+                        isLandscape
+                          ? 'bg-gradient-to-b from-zinc-950 via-[#09090b] to-zinc-950'
+                          : ''
+                      }`}
+                    >
+                      {fallbackPoster && isLandscape && (
+                        <img
+                          src={fallbackPoster}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-30 pointer-events-none"
+                        />
+                      )}
                       {fallbackPoster && (
                         <img
                           src={fallbackPoster}
                           alt={reel.productTitle || reel.caption}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          onLoad={(e) => {
+                            const img = e.currentTarget;
+                            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                              const nextLandscape = img.naturalWidth > img.naturalHeight;
+                              setLandscapeVideoMap((prev) =>
+                                prev[reel.id] === nextLandscape
+                                  ? prev
+                                  : { ...prev, [reel.id]: nextLandscape }
+                              );
+                            }
+                          }}
+                          className={`relative w-full h-full ${
+                            isLandscape ? 'object-contain' : 'object-cover'
+                          }`}
                         />
                       )}
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -645,8 +675,21 @@ export function ReelsFeed({
               ) : (
                 <div
                   onClick={() => handleSurfaceTap(reel)}
-                  className="absolute inset-0 cursor-pointer select-none"
+                  className={`absolute inset-0 cursor-pointer select-none ${
+                    isLandscape
+                      ? 'bg-gradient-to-b from-zinc-950 via-[#09090b] to-zinc-950'
+                      : ''
+                  }`}
                 >
+                  {isLandscape && fallbackPoster && (
+                    <img
+                      src={fallbackPoster}
+                      alt=""
+                      aria-hidden="true"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-30 pointer-events-none"
+                    />
+                  )}
                   {reel.videoUrl ? (
                     <video
                       ref={(el) => {
@@ -659,6 +702,17 @@ export function ReelsFeed({
                       playsInline
                       muted={muted}
                       preload={isActive ? 'auto' : 'metadata'}
+                      onLoadedMetadata={(e) => {
+                        const v = e.currentTarget;
+                        if (v.videoWidth > 0 && v.videoHeight > 0) {
+                          const nextLandscape = v.videoWidth > v.videoHeight;
+                          setLandscapeVideoMap((prev) =>
+                            prev[reel.id] === nextLandscape
+                              ? prev
+                              : { ...prev, [reel.id]: nextLandscape }
+                          );
+                        }
+                      }}
                       onCanPlay={(e) => {
                         if (isActive && !tabHidden && !pausedMap[reel.id]) {
                           playVideoWithFallback(reel.id, e.currentTarget);
@@ -676,14 +730,29 @@ export function ReelsFeed({
                         setVideoErrorMap((prev) => ({ ...prev, [reel.id]: true }));
                         setAutoplayFailedMap((prev) => ({ ...prev, [reel.id]: true }));
                       }}
-                      className="w-full h-full object-cover"
+                      className={`relative w-full h-full ${
+                        isLandscape ? 'object-contain' : 'object-cover'
+                      }`}
                     />
                   ) : (
                     <img
                       src={fallbackPoster}
                       alt={reel.productTitle || reel.caption}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          const nextLandscape = img.naturalWidth > img.naturalHeight;
+                          setLandscapeVideoMap((prev) =>
+                            prev[reel.id] === nextLandscape
+                              ? prev
+                              : { ...prev, [reel.id]: nextLandscape }
+                          );
+                        }
+                      }}
+                      className={`relative w-full h-full ${
+                        isLandscape ? 'object-contain' : 'object-cover'
+                      }`}
                     />
                   )}
 
@@ -1061,32 +1130,52 @@ export function ReelsFeed({
                           <BadgeCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         </span>
 
-                        {platformName && (
-                          <span
-                            dir="ltr"
-                            title={offerHostname || platformName}
-                            className="inline-flex items-center gap-1 min-w-0 text-[11px] sm:text-xs font-medium text-zinc-200 whitespace-nowrap leading-none"
-                          >
-                            {faviconUrl && offerHostname ? (
-                              <img
-                                src={faviconUrl}
-                                alt=""
+                        {platformName &&
+                          (isAmazonSource ? (
+                            <span
+                              dir="ltr"
+                              title={offerHostname || 'Amazon'}
+                              className="inline-flex items-center gap-1 min-w-0 px-1.5 py-0.5 rounded-md bg-[#FF9900]/15 border border-[#FF9900]/40 text-[11px] font-bold text-[#FFB84D] whitespace-nowrap leading-none shrink-0"
+                            >
+                              <svg
+                                viewBox="0 0 24 24"
                                 aria-hidden="true"
-                                loading="lazy"
-                                referrerPolicy="no-referrer"
-                                onError={() =>
-                                  setFailedFavicons((prev) =>
-                                    prev[offerHostname] ? prev : { ...prev, [offerHostname]: true }
-                                  )
-                                }
-                                className="hidden sm:block w-3.5 h-3.5 rounded-sm shrink-0 object-contain bg-white/10"
-                              />
-                            ) : (
-                              <Globe className="hidden sm:block w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                            )}
-                            <span className="truncate">{platformName}</span>
-                          </span>
-                        )}
+                                className="w-3 h-3 shrink-0 fill-none stroke-[#FF9900]"
+                                strokeWidth="2.4"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <path d="M4 15.5c4.5 3.5 11.5 3.5 16 0" />
+                                <path d="M17.5 14.5l3 .7-.8 3" />
+                              </svg>
+                              <span className="truncate">Amazon</span>
+                            </span>
+                          ) : (
+                            <span
+                              dir="ltr"
+                              title={offerHostname || platformName}
+                              className="inline-flex items-center gap-1 min-w-0 text-[11px] sm:text-xs font-medium text-zinc-200 whitespace-nowrap leading-none"
+                            >
+                              {faviconUrl && offerHostname ? (
+                                <img
+                                  src={faviconUrl}
+                                  alt=""
+                                  aria-hidden="true"
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setFailedFavicons((prev) =>
+                                      prev[offerHostname] ? prev : { ...prev, [offerHostname]: true }
+                                    )
+                                  }
+                                  className="hidden sm:block w-3.5 h-3.5 rounded-sm shrink-0 object-contain bg-white/10"
+                                />
+                              ) : (
+                                <Globe className="hidden sm:block w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                              )}
+                              <span className="truncate">{platformName}</span>
+                            </span>
+                          ))}
                       </div>
                     </div>
 

@@ -22,7 +22,7 @@ import { formatReelLocation } from '../data/locations';
 import {
   getDomainName,
   getLinkCategoryLabel,
-  getPlatformName,
+  resolveOfferSourcePlatform,
   resolveReelProductName,
   sanitizeExternalUrl,
 } from '../lib/linkVerifier';
@@ -161,9 +161,9 @@ export function OfferDetailsSheet({
 
   const safeOfferUrl = sanitizeExternalUrl(reel.productUrl || '');
   const domainName = getDomainName(reel.productUrl || '');
-  const sourcePlatformLabel =
-    (reel.sourcePlatform || '').trim() ||
-    (safeOfferUrl ? getPlatformName(safeOfferUrl) : null);
+  const offerSource = resolveOfferSourcePlatform(reel);
+  const sourcePlatformLabel = offerSource.label;
+  const isAmazonSource = offerSource.isAmazon;
   const totalRemainingClicks = getReelClicks(reel);
   const clickLimit = getReelClickLimit(reel);
   const bannerEnabled = isBannerActive(reel);
@@ -287,20 +287,41 @@ export function OfferDetailsSheet({
                 {dealCodeBadge}
               </span>
             )}
-            <div className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-medium min-w-0">
-              <ShieldCheck className="w-3 h-3 shrink-0" />
-              {sourcePlatformLabel ? (
-                <span dir="ltr" className="truncate font-semibold" title={domainName || sourcePlatformLabel}>
-                  {sourcePlatformLabel}
-                </span>
-              ) : domainName ? (
-                <span dir="ltr" className="truncate font-mono">
-                  {domainName}
-                </span>
-              ) : (
-                <span className="truncate">{getLinkCategoryLabel(reel.linkType, lang)}</span>
-              )}
-            </div>
+            {isAmazonSource ? (
+              <div
+                dir="ltr"
+                title={domainName || 'Amazon'}
+                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-[#FF9900]/15 border border-[#FF9900]/45 text-[#FFB84D] font-bold min-w-0 shrink-0"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  className="w-3 h-3 shrink-0 fill-none stroke-[#FF9900]"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M4 15.5c4.5 3.5 11.5 3.5 16 0" />
+                  <path d="M17.5 14.5l3 .7-.8 3" />
+                </svg>
+                <span className="truncate">Amazon</span>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-medium min-w-0">
+                <ShieldCheck className="w-3 h-3 shrink-0" />
+                {sourcePlatformLabel ? (
+                  <span dir="ltr" className="truncate font-semibold" title={domainName || sourcePlatformLabel}>
+                    {sourcePlatformLabel}
+                  </span>
+                ) : domainName ? (
+                  <span dir="ltr" className="truncate font-mono">
+                    {domainName}
+                  </span>
+                ) : (
+                  <span className="truncate">{getLinkCategoryLabel(reel.linkType, lang)}</span>
+                )}
+              </div>
+            )}
           </div>
           <button
             type="button"

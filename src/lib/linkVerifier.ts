@@ -186,6 +186,57 @@ export function getPlatformName(rawUrl: string): string | null {
     .join(' ');
 }
 
+export interface ResolvedOfferSource {
+  label: string | null;
+  isAmazon: boolean;
+}
+
+/**
+ * Unified offer source resolver used by both the Reels bottom promo banner and the
+ * expanded Verified Offer card. Inspects productUrl, saved sourcePlatform, productTitle,
+ * productName, and caption for "amazon", "link.amazon", or "amzn".
+ */
+export function resolveOfferSourcePlatform(reel: {
+  productUrl?: string;
+  sourcePlatform?: string;
+  productTitle?: string;
+  productName?: string;
+  caption?: string;
+}): ResolvedOfferSource {
+  const rawUrl = (reel.productUrl || '').trim();
+  const savedPlatform = (reel.sourcePlatform || '').trim();
+  const combinedText = [
+    rawUrl,
+    savedPlatform,
+    reel.productTitle || '',
+    reel.productName || '',
+    reel.caption || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const matchesAmazon =
+    combinedText.includes('link.amazon') ||
+    combinedText.includes('amazon') ||
+    /\bamzn\b/.test(combinedText) ||
+    combinedText.includes('amzn.');
+
+  if (matchesAmazon) {
+    return { label: 'Amazon', isAmazon: true };
+  }
+
+  if (savedPlatform) {
+    return { label: savedPlatform, isAmazon: false };
+  }
+
+  const safeUrl = rawUrl ? sanitizeExternalUrl(rawUrl) : null;
+  const detected = safeUrl ? getPlatformName(safeUrl) : rawUrl ? getPlatformName(rawUrl) : null;
+  return {
+    label: detected || null,
+    isAmazon: detected === 'Amazon',
+  };
+}
+
 export function verifyOfferLink(rawUrl: string): LinkVerificationResult {
   const safeUrl = sanitizeExternalUrl(rawUrl);
   if (!safeUrl) {
