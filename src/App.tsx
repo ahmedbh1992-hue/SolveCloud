@@ -47,6 +47,15 @@ import {
   resolveSafeCountryCode,
 } from './lib/countries';
 import {
+  detectExactGpsLocation,
+  detectUserLocation,
+  formatDetectedGeoLabel,
+  readCachedAutoGeo,
+  readSavedManualLocation,
+  saveManualLocation,
+  type DetectedGeoInfo,
+} from './lib/geoDetect';
+import {
   initVignetteSession,
   isBioSearchEntry,
   markFirstOfferSheetOpened,
@@ -192,7 +201,14 @@ export default function App() {
   const t = getTranslations(lang);
 
   const [activeTab, setActiveTab] = useState<NavTab>('reels');
-  const [locationFilter, setLocationFilter] = useState<LocationFilter>(DEFAULT_LOCATION_FILTER);
+  const [locationFilter, setLocationFilter] = useState<LocationFilter>(
+    () => readSavedManualLocation() ?? DEFAULT_LOCATION_FILTER
+  );
+  const [detectedGeo, setDetectedGeo] = useState<DetectedGeoInfo | null>(
+    () => readCachedAutoGeo()
+  );
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const hasManualLocationRef = useRef<boolean>(readSavedManualLocation() !== null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [lastSearchCode, setLastSearchCode] = useState<string | null>(null);
   const bioEntryRef = useRef<boolean>(isBioSearchEntry());
@@ -207,11 +223,34 @@ export default function App() {
   const viewerCountryRef = useRef<string>(inferCountryFromBrowser());
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
 
+  const handleChangeLocation = useCallback((next: LocationFilter) => {
+    hasManualLocationRef.current = true;
+    setLocationFilter(next);
+    saveManualLocation(next);
+  }, []);
+
   useEffect(() => {
     let active = true;
     fetchViewerCountryCode().then((code) => {
       if (active && code) viewerCountryRef.current = code;
     });
+
+    detectUserLocation().then((geo) => {
+      if (!active) return;
+      setDetectedGeo(geo);
+      if (geo.country && geo.country !== 'GLOBAL') {
+        viewerCountryRef.current = geo.country;
+        // Auto-apply detected country/city on first visit only if no manual override is saved
+        if (!hasManualLocationRef.current && !readSavedManualLocation()) {
+          setLocationFilter({
+            country: geo.country,
+            city: geo.city,
+            neighborhood: geo.neighborhood,
+          });
+        }
+      }
+    });
+
     return () => {
       active = false;
     };
@@ -329,6 +368,46 @@ export default function App() {
     setToast({ id: Date.now(), text, tone });
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
+
+  const handleDetectExactGps = useCallback(async () => {
+    if (gpsLoading) return;
+    setGpsLoading(true);
+    try {
+      const geo = await detectExactGpsLocation();
+      setDetectedGeo(geo);
+      if (geo.country && geo.country !== 'GLOBAL') {
+        viewerCountryRef.current = geo.country;
+        handleChangeLocation({
+          country: geo.country,
+          city: geo.city,
+          neighborhood: geo.neighborhood,
+        });
+        const label = formatDetectedGeoLabel(geo, lang);
+        showToast(
+          lang === 'ar'
+            ? `تم تحديث موقعك بدقة: ${label}`
+            : `Location refined: ${label}`,
+          'success'
+        );
+      } else {
+        showToast(
+          lang === 'ar'
+            ? 'تعذر تحديد مدينتك بدقة حالياً.'
+            : 'Could not determine your exact city right now.',
+          'info'
+        );
+      }
+    } catch {
+      showToast(
+        lang === 'ar'
+          ? 'لم يتم السماح بالوصول إلى GPS أو تعذر تحديد الموقع.'
+          : 'GPS access was denied or location could not be detected.',
+        'error'
+      );
+    } finally {
+      setGpsLoading(false);
+    }
+  }, [gpsLoading, handleChangeLocation, lang, showToast]);
 
   // Sync RTL/LTR direction & language
   useEffect(() => {
@@ -554,10 +633,14 @@ export default function App() {
     [reels, user, canAccessAdmin]
   );
 
-  const filteredReels = useMemo(
-    () => visibleReels.filter((r) => matchesLocationFilter(r, locationFilter)),
-    [visibleReels, locationFilter]
-  );
+  const filteredReels = useMemo(() => {
+    const strict = visibleReels.filter((r) => matchesLocationFilter(r, locationFilter));
+    // Avoid a blank Reels landing screen when auto-detected city has no reels yet
+    if (strict.length === 0 && !hasManualLocationRef.current && locationFilter.country !== 'GLOBAL') {
+      return visibleReels;
+    }
+    return strict;
+  }, [visibleReels, locationFilter]);
 
   const isLocationFiltered = locationFilter.country !== 'GLOBAL';
   const activeLocationLabel = formatReelLocation(locationFilter, lang);
@@ -1195,7 +1278,7 @@ export default function App() {
           <TopBar
             lang={lang}
             locationFilter={locationFilter}
-            onChangeLocation={setLocationFilter}
+            onChangeLocation={handleChangeLocation}
             onOpenSearch={() => {
               setBioSearchPulse(false);
               setBioSearchHintVisible(false);
@@ -1230,7 +1313,7 @@ export default function App() {
                 onOpenCreatorProfile={handleOpenCreatorProfile}
                 onRecordView={handleRecordView}
                 onVideoSwipe={handleVideoSwipe}
-                onResetCountryFilter={() => setLocationFilter(DEFAULT_LOCATION_FILTER)}
+                onResetCountryFilter={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
                 onContactAdminActivation={handleContactAdminActivation}
                 userPriceVotes={userPriceVotes}
                 onPriceVote={handlePriceVote}
@@ -1241,11 +1324,15 @@ export default function App() {
 
           {activeTab === 'shop' && (
             <ShopView
-              reels={filteredReels}
+              reels={visibleReels}
               lang={lang}
+              locationFilter={locationFilter}
               locationLabel={activeLocationLabel}
               isLocationFiltered={isLocationFiltered}
-              onResetLocation={() => setLocationFilter(DEFAULT_LOCATION_FILTER)}
+              detectedGeo={detectedGeo}
+              gpsLoading={gpsLoading}
+              onResetLocation={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
+              onDetectExactGps={handleDetectExactGps}
               cartCount={cartCount}
               onSelectProduct={setProductSheetReel}
               onQuickAddToCart={(reel) => handleAddToCart(reel)}

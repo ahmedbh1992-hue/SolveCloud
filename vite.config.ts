@@ -3,12 +3,24 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import geoHandler from './api/geo';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'dev-api-geo',
+        configureServer(server) {
+          server.middlewares.use('/api/geo', (req, res) => {
+            void geoHandler(
+              {headers: req.headers as Record<string, string | string[] | undefined>},
+              res
+            );
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
