@@ -97,5 +97,28 @@ service cloud.firestore {
       );
       allow delete: if isValidId(notificationId) && isAdmin();
     }
+
+    function isValidTrendCounterIncrement(field) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([field]) &&
+        request.resource.data[field] is number &&
+        (
+          (!(field in resource.data) && request.resource.data[field] == 1) ||
+          ((field in resource.data) && resource.data[field] is number && request.resource.data[field] == resource.data[field] + 1)
+        );
+    }
+
+    // Evergreen product trends collection:
+    // - Anyone can read trends for SEO and discovery.
+    // - Only admins can create, delete, or edit trend content.
+    // - Anyone can safely increment ONLY `views` or `clicks` by +1.
+    match /trends/{trendId} {
+      allow read: if true;
+      allow create, delete: if isValidId(trendId) && isAdmin();
+      allow update: if isValidId(trendId) && (
+        isAdmin() ||
+        isValidTrendCounterIncrement('views') ||
+        isValidTrendCounterIncrement('clicks')
+      );
+    }
   }
 }

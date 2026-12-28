@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Allow: /deal/
+Disallow: /api/
+
+Sitemap: https://solvereel.web.app/sitemap.xml

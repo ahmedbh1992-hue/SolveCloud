@@ -27,7 +27,8 @@ import {
   sanitizeExternalUrl,
 } from '../lib/linkVerifier';
 import { formatPriceDisplay, hasPositiveNumericPrice } from '../lib/price';
-import { buildDealDeepLink, formatDealCode, normalizeDealCode } from '../lib/dealCode';
+import { formatDealCode, normalizeDealCode } from '../lib/dealCode';
+import { buildDealPath, buildDealShareUrl } from '../lib/dealSeo';
 import {
   getReelClickLimit,
   getReelClicks,
@@ -55,6 +56,7 @@ interface OfferDetailsSheetProps {
   onCopyDealCode?: (code: string) => void;
   onCopyDealLink?: (url: string) => void;
   onOpenShopProduct?: (reel: ReelPost) => void;
+  onOpenDealPage?: (reel: ReelPost) => void;
   onOpenLegal?: (doc: LegalDocType) => void;
 }
 
@@ -72,6 +74,7 @@ export function OfferDetailsSheet({
   onCopyDealCode,
   onCopyDealLink,
   onOpenShopProduct,
+  onOpenDealPage,
   onOpenLegal,
 }: OfferDetailsSheetProps) {
   const [copiedDealCode, setCopiedDealCode] = useState(false);
@@ -202,7 +205,7 @@ export function OfferDetailsSheet({
   const cleanPromoCode = (reel.promoCode || '').trim();
   const dealCodeClean = normalizeDealCode(reel.dealCode);
   const dealCodeBadge = formatDealCode(reel.dealCode);
-  const dealDeepLink = buildDealDeepLink(reel);
+  const dealDeepLink = buildDealShareUrl(reel);
 
   const handleCopyDealCode = async () => {
     const valueToCopy = cleanPromoCode || dealCodeClean;
@@ -691,10 +694,25 @@ export function OfferDetailsSheet({
             ) : null}
           </div>
 
-          <p className="text-[10.5px] leading-tight text-zinc-400 text-center">
-            {lang === 'ar'
-              ? 'رابط عمولة: قد نحصل على عمولة عند الشراء.'
-              : 'Affiliate link: we may earn a commission.'}{' '}
+          <p className="text-[10.5px] leading-tight text-zinc-400 text-center flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <span>
+              {lang === 'ar'
+                ? 'رابط عمولة: قد نحصل على عمولة عند الشراء.'
+                : 'Affiliate link: we may earn a commission.'}
+            </span>
+            {onOpenDealPage && (
+              <a
+                href={buildDealPath(reel)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onClose();
+                  onOpenDealPage(reel);
+                }}
+                className="text-sky-300 hover:text-sky-200 underline underline-offset-2 decoration-sky-500/60 transition-colors"
+              >
+                {lang === 'ar' ? 'صفحة العرض الكاملة' : 'Full Deal Page'}
+              </a>
+            )}
             {onOpenLegal && (
               <button
                 type="button"

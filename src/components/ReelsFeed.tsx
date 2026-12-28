@@ -964,13 +964,13 @@ export function ReelsFeed({
                     role="group"
                     aria-label={lang === 'ar' ? 'رأيك في الثمن؟' : 'Price fair?'}
                     onClick={(e) => e.stopPropagation()}
-                    className={`w-fit max-w-full mb-1.5 flex items-center gap-1 sm:gap-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/10 py-1 px-2.5 text-xs whitespace-nowrap transition-opacity duration-500 ${
+                    className={`w-fit max-w-full mb-1.5 flex items-center gap-1.5 rounded-full bg-[#09090b]/80 backdrop-blur-md border border-white/20 py-1 px-2.5 text-xs whitespace-nowrap shadow-lg shadow-black/50 transition-opacity duration-500 ${
                       voteBannerVisible
                         ? 'opacity-100'
                         : 'opacity-0 pointer-events-none'
                     }`}
                   >
-                    <span className="text-zinc-200 font-medium whitespace-nowrap shrink-0">
+                    <span className="text-white font-semibold whitespace-nowrap shrink-0">
                       {lang === 'ar' ? 'رأيك في الثمن؟' : 'Price fair?'}
                     </span>
                     {(
@@ -979,19 +979,19 @@ export function ReelsFeed({
                           key: 'deal' as const,
                           emoji: '🔥',
                           label: lang === 'ar' ? 'لقطة' : 'Deal',
-                          activeClass: 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200',
+                          activeClass: 'bg-emerald-500/35 border-emerald-400/70 text-emerald-100',
                         },
                         {
                           key: 'fair' as const,
                           emoji: '👌',
                           label: lang === 'ar' ? 'مناسب' : 'Fair',
-                          activeClass: 'bg-amber-500/25 border-amber-400/50 text-amber-200',
+                          activeClass: 'bg-amber-500/35 border-amber-400/70 text-amber-100',
                         },
                         {
                           key: 'high' as const,
                           emoji: '💸',
                           label: lang === 'ar' ? 'غالي' : 'High',
-                          activeClass: 'bg-rose-500/25 border-rose-400/50 text-rose-200',
+                          activeClass: 'bg-rose-500/35 border-rose-400/70 text-rose-100',
                         },
                       ]
                     ).map((opt) => {
@@ -1010,10 +1010,10 @@ export function ReelsFeed({
                             setVoteBannerVisible(false);
                           }}
                           aria-pressed={isSelected}
-                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border text-xs leading-none whitespace-nowrap shrink-0 transition-colors ${
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-semibold leading-none whitespace-nowrap shrink-0 transition-colors ${
                             isSelected
                               ? opt.activeClass
-                              : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/10 text-zinc-100'
+                              : 'bg-white/[0.12] hover:bg-white/[0.22] border-white/20 text-white'
                           }`}
                         >
                           <span aria-hidden="true">{opt.emoji}</span>

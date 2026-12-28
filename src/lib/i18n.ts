@@ -4,6 +4,7 @@ export const TRANSLATIONS = {
   ar: {
     brand: 'همزات وصفقات',
     navReels: 'ريلز',
+    navTrends: 'ترندات',
     navSeo: 'شروحات SEO',
     navPublish: 'نشر',
     navProfile: 'حسابي',
@@ -189,6 +190,7 @@ export const TRANSLATIONS = {
   en: {
     brand: 'HotDeals',
     navReels: 'Reels',
+    navTrends: 'Trends',
     navSeo: 'SEO Guides',
     navPublish: 'Publish',
     navProfile: 'Profile',

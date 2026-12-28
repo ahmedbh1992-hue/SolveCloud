@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/sitemap.xml", "destination": "/api/sitemap" },
+    { "source": "/((?!api/|assets/|icons/|manifest\\.json|sw\\.js|robots\\.txt).*)", "destination": "/index.html" }
+  ]
+}

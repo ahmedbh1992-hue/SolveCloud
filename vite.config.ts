@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import geoHandler from './api/geo';
+import sitemapHandler from './api/sitemap';
 
 export default defineConfig(() => {
   return {
@@ -15,6 +16,18 @@ export default defineConfig(() => {
         configureServer(server) {
           server.middlewares.use('/api/geo', (req, res) => {
             void geoHandler(
+              {headers: req.headers as Record<string, string | string[] | undefined>},
+              res
+            );
+          });
+          server.middlewares.use('/api/sitemap', (req, res) => {
+            void sitemapHandler(
+              {headers: req.headers as Record<string, string | string[] | undefined>},
+              res
+            );
+          });
+          server.middlewares.use('/sitemap.xml', (req, res) => {
+            void sitemapHandler(
               {headers: req.headers as Record<string, string | string[] | undefined>},
               res
             );

@@ -3,7 +3,7 @@ import type { Language } from '../types';
 
 interface NearbyFloatingBarProps {
   lang: Language;
-  locationLabel: string | null;
+  locationLabel: string;
   isLocationFiltered: boolean;
   localCount: number;
   usingFallback: boolean;
@@ -13,12 +13,6 @@ interface NearbyFloatingBarProps {
   onSwitchToGrid: () => void;
 }
 
-/**
- * Compact translucent control strip displayed below the TopBar when Nearby
- * is in its default vertical Reels feed mode.
- * Provides quick location context, one-tap Global reset, optional Exact GPS,
- * and an optional Grid toggle for rapid browsing.
- */
 export function NearbyFloatingBar({
   lang,
   locationLabel,
@@ -30,97 +24,79 @@ export function NearbyFloatingBar({
   onDetectExactGps,
   onSwitchToGrid,
 }: NearbyFloatingBarProps) {
-  const labelText = isLocationFiltered && locationLabel
-    ? lang === 'ar'
-      ? `بالقرب منك: ${locationLabel}`
-      : `Near you: ${locationLabel}`
-    : lang === 'ar'
-    ? 'قريب منك · عالمي'
-    : 'Nearby · Global';
-
   return (
-    <div className="fixed top-[calc(3.5rem+env(safe-area-inset-top,0px)+0.45rem)] left-0 right-0 lg:left-[220px] rtl:lg:left-0 rtl:lg:right-[220px] z-20 pointer-events-none px-2.5 sm:px-4">
-      <div className="max-w-3xl mx-auto flex flex-col items-center gap-1.5">
-        <div className="pointer-events-auto max-w-full flex flex-wrap items-center justify-center gap-1.5 rounded-2xl bg-[#09090b]/70 backdrop-blur-md border border-white/15 px-2.5 py-1.5 shadow-lg shadow-black/40">
-          {/* Active city / area pill */}
-          <span
-            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full max-w-[180px] sm:max-w-[240px] ${
-              isLocationFiltered
-                ? 'bg-rose-500/20 text-rose-100 border border-rose-400/35'
-                : 'bg-white/[0.06] text-zinc-200 border border-white/10'
-            }`}
-          >
-            {isLocationFiltered ? (
-              <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
-            ) : (
-              <Globe className="w-3 h-3 text-emerald-400 shrink-0" />
-            )}
-            <span className="truncate">{labelText}</span>
-            {isLocationFiltered && !usingFallback && (
-              <span className="font-mono tabular-nums text-[10px] text-rose-200/90 shrink-0">
-                ({localCount})
-              </span>
-            )}
+    <div className="pointer-events-none fixed top-[58px] inset-x-0 z-30 lg:ps-[220px] px-3 sm:px-4">
+      <div className="pointer-events-auto max-w-md mx-auto flex items-center justify-between gap-1.5 rounded-full bg-[#09090b]/75 backdrop-blur-md border border-white/15 px-2.5 py-1.5 shadow-lg shadow-black/40">
+        {/* Active location badge */}
+        <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-medium text-zinc-100">
+          {isLocationFiltered ? (
+            <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+          ) : (
+            <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          )}
+          <span className="truncate">
+            {isLocationFiltered
+              ? `${locationLabel}${
+                  localCount > 0
+                    ? ` (${localCount})`
+                    : usingFallback
+                    ? lang === 'ar'
+                      ? ' · الكل'
+                      : ' · All'
+                    : ''
+                }`
+              : lang === 'ar'
+              ? 'قريب مني · عالمي'
+              : 'Nearby · Global'}
           </span>
+        </div>
 
-          {/* Quick Global switch */}
+        {/* Quick actions: Global, Exact GPS, optional Grid toggle */}
+        <div className="flex items-center gap-1 shrink-0">
           {isLocationFiltered && (
             <button
               type="button"
               onClick={onResetGlobal}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-[11px] font-semibold text-emerald-200 whitespace-nowrap transition-colors"
+              className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-[10px] font-semibold text-emerald-200 transition-colors"
+              title={lang === 'ar' ? 'التبديل إلى Global' : 'Switch to Global'}
             >
               <Globe className="w-3 h-3 shrink-0" />
               <span>{lang === 'ar' ? 'عالمي' : 'Global'}</span>
             </button>
           )}
 
-          {/* Optional Exact GPS */}
           <button
             type="button"
             onClick={onDetectExactGps}
             disabled={gpsLoading}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-60 border border-sky-400/35 text-[11px] font-semibold text-sky-200 whitespace-nowrap transition-colors"
+            className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-60 border border-sky-400/35 text-[10px] font-semibold text-sky-200 transition-colors"
+            title={lang === 'ar' ? 'تحديد الموقع بدقة GPS' : 'Refine with exact GPS'}
           >
             {gpsLoading ? (
               <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
             ) : (
               <Crosshair className="w-3 h-3 shrink-0" />
             )}
-            <span>
+            <span className="hidden sm:inline">
               {gpsLoading
                 ? lang === 'ar'
                   ? 'تحديد...'
                   : 'Locating...'
-                : lang === 'ar'
-                ? 'GPS دقيق'
-                : 'Exact GPS'}
+                : 'GPS'}
             </span>
           </button>
 
-          {/* Optional Grid Toggle */}
           <button
             type="button"
             onClick={onSwitchToGrid}
-            aria-label={lang === 'ar' ? 'عرض الشبكة المصغّر' : 'Switch to Grid view'}
-            title={lang === 'ar' ? 'عرض الشبكة المصغّر' : 'Grid view'}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-[11px] font-semibold text-zinc-100 whitespace-nowrap transition-colors"
+            aria-label={lang === 'ar' ? 'عرض الشبكة' : 'Grid View'}
+            title={lang === 'ar' ? 'عرض الشبكة' : 'Grid View'}
+            className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-white/[0.1] hover:bg-white/[0.18] border border-white/15 text-[10px] font-semibold text-white transition-colors"
           >
-            <LayoutGrid className="w-3 h-3 text-rose-300 shrink-0" />
+            <LayoutGrid className="w-3 h-3 shrink-0" />
             <span>{lang === 'ar' ? 'شبكة' : 'Grid'}</span>
           </button>
         </div>
-
-        {/* Subtle notice when no exact local reels exist for the detected city/area */}
-        {usingFallback && isLocationFiltered && locationLabel && (
-          <div className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 backdrop-blur-md border border-amber-400/35 text-[10px] font-medium text-amber-100 shadow-md">
-            <span>
-              {lang === 'ar'
-                ? `لا توجد عروض مطابقة تماماً في ${locationLabel} بعد — نعرض لك أقرب العروض المتاحة`
-                : `No exact local reels in ${locationLabel} yet — showing nearest available deals`}
-            </span>
-          </div>
-        )}
       </div>
     </div>
   );

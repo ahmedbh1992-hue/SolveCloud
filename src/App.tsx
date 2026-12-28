@@ -26,6 +26,7 @@ import type {
   ReelPost,
   SeoGuide,
   ShopOrder,
+  TrendItem,
   UserProfile,
 } from './types';
 import {
@@ -92,6 +93,17 @@ import {
   isDealCodeTaken,
   normalizeDealCode,
 } from './lib/dealCode';
+import {
+  buildDealPath,
+  buildDealSeoDescription,
+  buildDealSeoTitle,
+  buildDealShareUrl,
+  buildDealSlug,
+  buildVideoObjectJsonLd,
+  findReelByIdOrSlug,
+  parseDealRouteFromPathname,
+  resolveDealSeoThumbnail,
+} from './lib/dealSeo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Toast, type ToastMessage } from './components/Toast';
 import { TopBar } from './components/TopBar';
@@ -110,6 +122,18 @@ import { NearbyFloatingBar } from './components/NearbyFloatingBar';
 import { ProductSheet } from './components/ProductSheet';
 import { formatPriceDisplay } from './lib/price';
 import { OfferDetailsSheet } from './components/OfferDetailsSheet';
+import { DealSeoPage } from './components/DealSeoPage';
+import { TrendsView } from './components/TrendsView';
+import { SEED_TRENDS } from './data/seedTrends';
+import {
+  deleteTrendItem,
+  mergeMissingSeedTrends,
+  saveTrendItem,
+  seedDefaultTrendsToFirestore,
+  sortTrends,
+  subscribeTrends,
+  trackTrendMetric,
+} from './services/trendService';
 import { EscrowChatModal } from './components/EscrowChatModal';
 import { CartDrawer } from './components/CartDrawer';
 import { SettingsModal } from './components/SettingsModal';
@@ -201,7 +225,16 @@ export default function App() {
   });
   const t = getTranslations(lang);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('reels');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    try {
+      if (/^\/trends\/?$/i.test(window.location.pathname)) return 'trends';
+    } catch {
+      // Ignore location read errors
+    }
+    return 'reels';
+  });
+  const [trends, setTrends] = useState<TrendItem[]>(SEED_TRENDS);
+  const [trendsSource, setTrendsSource] = useState<'firestore' | 'seed' | 'local'>('seed');
   const [nearbyViewMode, setNearbyViewMode] = useState<'reels' | 'grid'>('reels');
   const [locationFilter, setLocationFilter] = useState<LocationFilter>(
     () => readSavedManualLocation() ?? DEFAULT_LOCATION_FILTER
@@ -279,6 +312,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', dismissOnType);
   }, [bioSearchHintVisible, bioSearchPulse]);
   const [focusedReelId, setFocusedReelId] = useState<string | null>(null);
+  const [dealRouteParam, setDealRouteParam] = useState<string | null>(() => {
+    try {
+      return parseDealRouteFromPathname(window.location.pathname);
+    } catch {
+      return null;
+    }
+  });
   const [publicUsername, setPublicUsername] = useState<string | null>(() => {
     try {
       return new URLSearchParams(window.location.search).get('profile');
@@ -286,6 +326,33 @@ export default function App() {
       return null;
     }
   });
+
+  // Sync /deal/:idOrSlug and /trends with browser Back / Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      try {
+        const path = window.location.pathname;
+        setDealRouteParam(parseDealRouteFromPathname(path));
+        if (/^\/trends\/?$/i.test(path)) {
+          setActiveTab('trends');
+        } else if (path === '/' || path === '') {
+          setActiveTab((prev) => (prev === 'trends' ? 'reels' : prev));
+        }
+      } catch {
+        setDealRouteParam(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Subscribe to Firestore `trends` collection (falls back cleanly to local/seed data)
+  useEffect(() => {
+    return subscribeTrends((items, source) => {
+      setTrends(items);
+      setTrendsSource(source);
+    });
+  }, []);
 
   // Auth & Role state (persisted in localStorage via authService)
   const [user, setUser] = useState<UserProfile | null>(() => getCurrentSessionUser());
@@ -411,7 +478,7 @@ export default function App() {
     }
   }, [gpsLoading, handleChangeLocation, lang, showToast]);
 
-  // Sync RTL/LTR direction & language
+  // Sync RTL/LTR direction & language (also restores Home WebApplication JSON-LD when leaving deal pages)
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -420,7 +487,28 @@ export default function App() {
     } catch {
       // Storage unavailable
     }
-    if (activeTab === 'reels') {
+    if (!dealRouteParam && !offerSheetReelId && activeTab === 'trends') {
+      const trendsUrl =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `${window.location.origin}/trends`
+          : undefined;
+      updateDocumentSeo({
+        title:
+          lang === 'ar'
+            ? 'المنتجات الرائجة | همزات وصفقات – HotDeals'
+            : 'Trending Products & Evergreen Deals | HotDeals',
+        description:
+          lang === 'ar'
+            ? 'استكشف أكثر المنتجات طلباً وبحثاً بشكل مستمر مع روابط مقارنة سريعة عبر Amazon وAliExpress وJumia ومقاطع فيديو حقيقية على همزات وصفقات.'
+            : 'Discover evergreen trending products with quick price comparison links across Amazon, AliExpress, and Jumia plus linked deal videos on HotDeals.',
+        type: 'website',
+        canonicalUrl: trendsUrl,
+      });
+    } else if (!dealRouteParam && !offerSheetReelId && activeTab === 'reels') {
+      const homeUrl =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `${window.location.origin}/`
+          : undefined;
       updateDocumentSeo({
         title:
           lang === 'ar'
@@ -430,9 +518,25 @@ export default function App() {
           lang === 'ar'
             ? 'اكتشف أفضل العروض والمنتجات الموثقة وأكواد الخصم الحصرية عبر فيديوهات قصيرة، وتعلم SEO واربح 1$ لكل 1000 مشاهدة على همزات وصفقات.'
             : 'Discover verified offers, promo codes, SEO guides, and earn $1 per 1,000 views with HotDeals.',
+        type: 'website',
+        canonicalUrl: homeUrl,
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'WebApplication',
+          name: 'همزات وصفقات | HotDeals',
+          applicationCategory: 'MultimediaApplication',
+          operatingSystem: 'All',
+          description:
+            'Short-form vertical video platform featuring verified offer links, promo codes, SEO guides, and creator earnings.',
+          offers: {
+            '@type': 'Offer',
+            price: '0',
+            priceCurrency: 'USD',
+          },
+        },
       });
     }
-  }, [lang, activeTab]);
+  }, [lang, activeTab, dealRouteParam, offerSheetReelId]);
 
   // If URL contains ?profile=username on initial load, jump to Profile view
   useEffect(() => {
@@ -576,6 +680,10 @@ export default function App() {
   // Support deep links (?deal=ID or ?code=101) — jumps directly to matching offer card
   useEffect(() => {
     if (deepLinkDoneRef.current) return;
+    if (dealRouteParam) {
+      deepLinkDoneRef.current = true;
+      return;
+    }
     let dealIdParam = '';
     let codeParam = '';
     try {
@@ -605,7 +713,7 @@ export default function App() {
     } else if (reelsLoaded) {
       deepLinkDoneRef.current = true;
     }
-  }, [reels, reelsLoaded]);
+  }, [reels, reelsLoaded, dealRouteParam]);
 
   // Load SEO Guides from Firestore
   useEffect(() => {
@@ -1326,11 +1434,100 @@ export default function App() {
 
   const handleClearSearchCode = useCallback(() => setLastSearchCode(null), []);
 
+  const activeDealPageReel = useMemo(
+    () =>
+      dealRouteParam
+        ? findReelByIdOrSlug(visibleReels, dealRouteParam) ??
+          findReelByIdOrSlug(reels, dealRouteParam)
+        : null,
+    [dealRouteParam, visibleReels, reels]
+  );
+
+  const relatedDealPageReels = useMemo(() => {
+    if (!activeDealPageReel) return [];
+    const sameCategory = visibleReels.filter(
+      (r) =>
+        r.id !== activeDealPageReel.id &&
+        activeDealPageReel.category &&
+        r.category === activeDealPageReel.category
+    );
+    const others = visibleReels.filter(
+      (r) =>
+        r.id !== activeDealPageReel.id &&
+        (!activeDealPageReel.category || r.category !== activeDealPageReel.category)
+    );
+    return [...sameCategory, ...others].slice(0, 6);
+  }, [activeDealPageReel, visibleReels]);
+
+  const handleOpenDealPage = useCallback((reel: ReelPost) => {
+    const slug = buildDealSlug(reel);
+    const nextPath = buildDealPath(reel);
+    setPublicUsername(null);
+    setOfferSheetReelId(null);
+    setDealRouteParam(slug);
+    try {
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      // History API ignored safely
+    }
+  }, []);
+
+  const handleCloseDealPage = useCallback(() => {
+    setDealRouteParam(null);
+    try {
+      if (parseDealRouteFromPathname(window.location.pathname)) {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // History API ignored safely
+    }
+  }, []);
+
+  // Dynamically inject VideoObject JSON-LD, <title>, meta description & OpenGraph for /deal/:idOrSlug or open offer sheet
+  useEffect(() => {
+    const seoTarget = activeDealPageReel || offerSheetReel;
+    if (!seoTarget) return;
+
+    const canonicalUrl = buildDealShareUrl(seoTarget);
+    const title = buildDealSeoTitle(seoTarget, lang);
+    const description = buildDealSeoDescription(seoTarget, lang);
+    const ogImage = resolveDealSeoThumbnail(seoTarget);
+    const jsonLd = buildVideoObjectJsonLd(seoTarget, canonicalUrl, lang);
+
+    updateDocumentSeo({
+      title,
+      description,
+      type: 'video.other',
+      canonicalUrl,
+      ogImage,
+      jsonLd,
+    });
+
+    // Normalize non-canonical deal URLs (e.g. /deal/111 -> /deal/product-slug-111)
+    if (activeDealPageReel) {
+      const canonicalPath = buildDealPath(activeDealPageReel);
+      try {
+        if (window.location.pathname !== canonicalPath) {
+          window.history.replaceState({}, '', canonicalPath);
+        }
+      } catch {
+        // Ignore history errors
+      }
+    }
+  }, [activeDealPageReel, offerSheetReel, lang]);
+
   return (
     <ErrorBoundary>
       <div className="min-h-[100dvh] bg-[#09090b] text-zinc-100">
-        {/* Top Bar (Floating over Reels, sticky on Shop — hidden on SEO Guides, Publish & Profile) */}
-        {activeTab !== 'publish' && activeTab !== 'profile' && activeTab !== 'seo' && (
+        {/* Top Bar (Floating over Reels, sticky on Shop — hidden on Deal SEO Page, Trends, SEO Guides, Publish & Profile) */}
+        {!activeDealPageReel &&
+          activeTab !== 'trends' &&
+          activeTab !== 'publish' &&
+          activeTab !== 'profile' &&
+          activeTab !== 'seo' && (
           <TopBar
             lang={lang}
             locationFilter={locationFilter}
@@ -1340,6 +1537,15 @@ export default function App() {
               setBioSearchHintVisible(false);
               setSearchOpen(true);
             }}
+            onActivateNearby={() => {
+              if (activeTab === 'shop') {
+                setActiveTab('reels');
+              } else {
+                setNearbyViewMode('reels');
+                setActiveTab('shop');
+              }
+            }}
+            isNearbyActive={activeTab === 'shop'}
             floatingOverVideo={
               activeTab === 'reels' || (activeTab === 'shop' && nearbyViewMode === 'reels')
             }
@@ -1352,6 +1558,35 @@ export default function App() {
 
         {/* Active View */}
         <main>
+          {activeDealPageReel ? (
+            <DealSeoPage
+              reel={activeDealPageReel}
+              relatedReels={relatedDealPageReels}
+              lang={lang}
+              onBackToFeed={() => {
+                handleCloseDealPage();
+                setActiveTab('reels');
+              }}
+              onWatchInReels={(reelId) => {
+                handleCloseDealPage();
+                setLocationFilter(DEFAULT_LOCATION_FILTER);
+                setFocusedReelId(reelId);
+                setActiveTab('reels');
+              }}
+              onOpenDeal={handleOpenDealPage}
+              onVisitOffer={handleVisitOffer}
+              onAddToCart={(reel) => handleAddToCart(reel)}
+              onCopyPromo={handleCopyPromo}
+              onCopyLinkToast={() =>
+                showToast(
+                  lang === 'ar'
+                    ? 'تم نسخ رابط العرض المباشر'
+                    : 'Direct deal link copied'
+                )
+              }
+            />
+          ) : (
+          <>
           {activeTab === 'reels' && (
             <div className="lg:ps-[220px]">
               <ReelsFeed
@@ -1378,6 +1613,79 @@ export default function App() {
                 canManageAll={canAccessAdmin}
               />
             </div>
+          )}
+
+          {activeTab === 'trends' && (
+            <TrendsView
+              trends={trends}
+              reels={visibleReels}
+              lang={lang}
+              isAdmin={canAccessAdmin}
+              trendsSource={trendsSource}
+              onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
+              onTrackMetric={(id, metric) => {
+                void trackTrendMetric(id, metric, trends).then(({ tracked }) => {
+                  if (!tracked) return;
+                  setTrends((prev) =>
+                    prev.map((t) =>
+                      t.id === id ? { ...t, [metric]: (t[metric] || 0) + 1 } : t
+                    )
+                  );
+                });
+              }}
+              onSaveTrend={async (item) => {
+                const { saved, syncedRemote } = await saveTrendItem(item, trends);
+                setTrends((prev) =>
+                  sortTrends([saved, ...prev.filter((t) => t.id !== saved.id)])
+                );
+                if (!syncedRemote) setTrendsSource('local');
+                showToast(
+                  syncedRemote
+                    ? lang === 'ar'
+                      ? 'تم حفظ الترند في Firebase بنجاح'
+                      : 'Trend saved to Firestore'
+                    : lang === 'ar'
+                    ? 'تم حفظ الترند محلياً (تحقق من صلاحيات Firestore)'
+                    : 'Trend saved locally',
+                  'success'
+                );
+              }}
+              onDeleteTrend={async (id) => {
+                await deleteTrendItem(id, trends);
+                setTrends((prev) => prev.filter((t) => t.id !== id));
+                showToast(lang === 'ar' ? 'تم حذف الترند' : 'Trend deleted', 'info');
+              }}
+              onSeedTrends={async () => {
+                const ok = await seedDefaultTrendsToFirestore();
+                if (ok) {
+                  setTrendsSource('firestore');
+                } else {
+                  setTrends((prev) => mergeMissingSeedTrends(prev).merged);
+                }
+                showToast(
+                  ok
+                    ? lang === 'ar'
+                      ? 'تم رفع قائمة الترندات إلى Firebase بنجاح'
+                      : 'Default trends seeded to Firestore'
+                    : lang === 'ar'
+                    ? 'تعذر الرفع إلى Firestore، تم الحفظ محلياً'
+                    : 'Saved default trends locally',
+                  ok ? 'success' : 'info'
+                );
+              }}
+              onWatchDeal={(dealId) => {
+                try {
+                  if (/^\/trends\/?$/i.test(window.location.pathname)) {
+                    window.history.pushState({}, '', '/');
+                  }
+                } catch {
+                  // Ignore history errors
+                }
+                setLocationFilter(DEFAULT_LOCATION_FILTER);
+                setFocusedReelId(dealId);
+                setActiveTab('reels');
+              }}
+            />
           )}
 
           {activeTab === 'shop' &&
@@ -1607,6 +1915,8 @@ export default function App() {
               onToast={showToast}
             />
           )}
+          </>
+          )}
         </main>
 
         {/* Bottom Nav (mobile) / Side Rail (desktop) */}
@@ -1614,6 +1924,16 @@ export default function App() {
           lang={lang}
           activeTab={activeTab}
           onSelectTab={(tab) => {
+            if (dealRouteParam) handleCloseDealPage();
+            try {
+              if (tab === 'trends' && !/^\/trends\/?$/i.test(window.location.pathname)) {
+                window.history.pushState({}, '', '/trends');
+              } else if (tab !== 'trends' && /^\/trends\/?$/i.test(window.location.pathname)) {
+                window.history.pushState({}, '', '/');
+              }
+            } catch {
+              // Ignore history errors
+            }
             if (tab !== 'profile') handleClearPublicProfile();
             if (tab !== 'publish') setEditingReel(null);
             setActiveTab(tab);
@@ -1799,6 +2119,7 @@ export default function App() {
             )
           }
           onOpenShopProduct={(reel) => setProductSheetReel(reel)}
+          onOpenDealPage={handleOpenDealPage}
         />
 
         {user && (

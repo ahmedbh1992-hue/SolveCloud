@@ -1,6 +1,6 @@
 export type Language = 'ar' | 'en';
 
-export type NavTab = 'reels' | 'shop' | 'publish' | 'seo' | 'profile';
+export type NavTab = 'reels' | 'trends' | 'shop' | 'publish' | 'seo' | 'profile';
 
 export type LinkCategory = 'store' | 'cpagrip' | 'app' | 'website' | 'unverified';
 
@@ -335,3 +335,27 @@ export interface ShopOrder {
   createdAt: number;
 }
 
+export interface TrendItem {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  description: string;
+  descriptionAr: string;
+  descriptionEn: string;
+  category: string;
+  estimatedPrice?: string;
+  imageUrl?: string;
+  linkedDealId?: string;
+  amazonUrl?: string;
+  aliexpressUrl?: string;
+  jumiaUrl?: string;
+  isActive: boolean;
+  isFeatured: boolean;
+  order: number;
+  views?: number;
+  clicks?: number;
+  createdAt?: number;
+  updatedAt?: number;
+  isSeed?: boolean;
+  isLocal?: boolean;
+}

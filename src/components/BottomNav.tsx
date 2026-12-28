@@ -1,4 +1,4 @@
-import { Clapperboard, MapPin, Newspaper, PlusSquare, User, ShieldCheck, Settings } from 'lucide-react';
+import { Clapperboard, TrendingUp, Newspaper, PlusSquare, User, ShieldCheck, Settings } from 'lucide-react';
 import type { Language, NavTab, UserProfile } from '../types';
 import { getTranslations } from '../lib/i18n';
 import { UserAvatar } from './UserAvatar';
@@ -28,7 +28,7 @@ export function BottomNav({
 
   const items: { id: NavTab; label: string; icon: typeof Clapperboard }[] = [
     { id: 'reels', label: t.navReels, icon: Clapperboard },
-    { id: 'shop', label: t.navShop, icon: MapPin },
+    { id: 'trends', label: t.navTrends, icon: TrendingUp },
     { id: 'publish', label: t.navPublish, icon: PlusSquare },
     { id: 'seo', label: t.navSeo, icon: Newspaper },
     { id: 'profile', label: t.navProfile, icon: User },
