@@ -1,6 +1,8 @@
-export const VIGNETTE_EVERY = 12;
+export const VIGNETTE_EVERY = 10;
 export const VIGNETTE_COOLDOWN_SECONDS = 90;
-export const VIGNETTE_FIRST_AD_DELAY_SECONDS = 90;
+export const VIGNETTE_FIRST_AD_DELAY_SECONDS = 0;
+
+const MONETAG_META_CONTENT = '68d423ecb00fd8b9cc12550c15c42dcd';
 
 export const vignetteConfig = {
   zoneId: '12564007',
@@ -15,9 +17,16 @@ const VIGNETTE_STORAGE_KEYS = {
   sessionStart: 'hd_vignette_session_start',
   lastShown: 'hd_vignette_last_shown',
   scrollCount: 'hd_vignette_scroll_count',
+  lastAdAtVideoIndex: 'hd_vignette_last_ad_video_index',
+  seenReelIds: 'hd_vignette_seen_reel_ids',
   offerOpened: 'hd_vignette_offer_opened',
   suppressUntil: 'hd_vignette_suppress_until',
 } as const;
+
+let lastAdAtVideoIndexRef = 0;
+let lastAdShownAtRef = 0;
+const seenReelIdsMem = new Set<string>();
+const MAX_TRACKED_SEEN_IDS = 300;
 
 declare global {
   interface Window {
@@ -208,12 +217,86 @@ export function incrementVideoSwipesCount(): number {
   return next;
 }
 
-function resetVideoSwipesCount(): void {
+function readSeenReelIds(): Set<string> {
+  if (seenReelIdsMem.size > 0) return seenReelIdsMem;
   try {
-    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.scrollCount, '0');
+    const raw = sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.seenReelIds);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          if (typeof id === 'string' && id) seenReelIdsMem.add(id);
+        }
+      }
+    }
   } catch {
     // Ignore sessionStorage failures
   }
+  return seenReelIdsMem;
+}
+
+function recordSeenReelId(reelId: string): boolean {
+  const cleanId = (reelId || '').trim();
+  if (!cleanId) return true;
+  const seen = readSeenReelIds();
+  if (seen.has(cleanId)) {
+    return false;
+  }
+  seen.add(cleanId);
+  try {
+    const list = Array.from(seen).slice(-MAX_TRACKED_SEEN_IDS);
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.seenReelIds, JSON.stringify(list));
+  } catch {
+    // Ignore sessionStorage failures
+  }
+  return true;
+}
+
+export function readLastAdAtVideoIndex(): number {
+  let fromSession = 0;
+  try {
+    const parsed = Number(sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.lastAdAtVideoIndex) || 0);
+    if (Number.isFinite(parsed) && parsed > 0) fromSession = Math.floor(parsed);
+  } catch {
+    // Ignore sessionStorage failures
+  }
+  return Math.max(lastAdAtVideoIndexRef, fromSession);
+}
+
+export function writeLastAdAtVideoIndex(videoCount: number): void {
+  const safe = Math.max(0, Math.floor(videoCount));
+  lastAdAtVideoIndexRef = safe;
+  try {
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.lastAdAtVideoIndex, String(safe));
+  } catch {
+    // Ignore sessionStorage failures
+  }
+}
+
+export function hasMonetagMetaTag(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector(
+      `meta[name="monetag"][content="${MONETAG_META_CONTENT}"]`
+    )
+  );
+}
+
+function logVignetteDev(
+  message: string,
+  meta: {
+    reelIndex?: number;
+    videosViewedCount: number;
+    lastAdAtVideoIndex: number;
+    feedSource?: string;
+    status: string;
+  }
+): void {
+  if (!import.meta.env.DEV) return;
+  console.info(
+    `[Monetag Vignette ${vignetteConfig.zoneId}] ${message}`,
+    meta
+  );
 }
 
 export function readLastVignetteShownAt(): number {
@@ -231,11 +314,13 @@ export function readLastVignetteShownAt(): number {
   } catch {
     // Ignore localStorage failures
   }
-  return Math.max(fromSession, fromLocal);
+  return Math.max(lastAdShownAtRef, fromSession, fromLocal);
 }
 
 export function writeLastVignetteShownAt(timestampMs: number): void {
-  const val = String(Math.floor(timestampMs));
+  const safe = Math.floor(timestampMs);
+  lastAdShownAtRef = safe;
+  const val = String(safe);
   try {
     sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.lastShown, val);
   } catch {
@@ -265,10 +350,11 @@ export interface VignetteGuardContext {
 }
 
 export function shouldTriggerVignette(
-  swipesCount: number,
+  videosViewedCount: number,
   ctx: VignetteGuardContext
 ): boolean {
   if (!vignetteConfig.enabled) return false;
+  if (!hasMonetagMetaTag()) return false;
   if (isVignetteBlocked()) return false;
   if (ctx.isBioEntry) return false;
   if (ctx.isSearching) return false;
@@ -283,40 +369,58 @@ export function shouldTriggerVignette(
     return false;
   }
 
-  // Defer until 90s of session elapsed OR first offer sheet opened
-  const sessionStartedAt = readSessionStartedAt(now);
-  const elapsedMs = now - sessionStartedAt;
-  if (elapsedMs < vignetteConfig.firstAdDelaySeconds * 1000 && !hasOpenedFirstOfferSheet()) {
-    return false;
+  // Enforce optional initial delay only when configured > 0
+  if (vignetteConfig.firstAdDelaySeconds > 0) {
+    const sessionStartedAt = readSessionStartedAt(now);
+    const elapsedMs = now - sessionStartedAt;
+    if (elapsedMs < vignetteConfig.firstAdDelaySeconds * 1000 && !hasOpenedFirstOfferSheet()) {
+      return false;
+    }
   }
 
-  // Enforce minimum 90s cooldown across sessionStorage and localStorage (most recent wins)
+  // Enforce minimum cooldown between separate Vignette invocations
   const lastShownAt = readLastVignetteShownAt();
   if (lastShownAt > 0 && now - lastShownAt < vignetteConfig.cooldownSeconds * 1000) {
     return false;
   }
 
-  // Require at least VIGNETTE_EVERY (12) scrolled videos since last reset
-  if (swipesCount < vignetteConfig.swipeInterval) {
+  // Fire strictly on every 10th unique video viewed (10, 20, 30...) once only
+  if (videosViewedCount < vignetteConfig.swipeInterval) {
+    return false;
+  }
+  if (videosViewedCount % vignetteConfig.swipeInterval !== 0) {
     return false;
   }
 
-  if (hasActiveVignetteScript()) {
+  const lastAdIndex = readLastAdAtVideoIndex();
+  if (lastAdIndex === videosViewedCount) {
     return false;
   }
 
   return true;
 }
 
-export function injectVignetteScript(): boolean {
+export function injectVignetteScript(meta?: {
+  reelIndex?: number;
+  videosViewedCount?: number;
+  feedSource?: string;
+}): boolean {
   if (typeof document === 'undefined') return false;
+  if (!hasMonetagMetaTag()) return false;
   if (isVignetteBlocked()) return false;
-  if (hasActiveVignetteScript()) return false;
 
   const mountTarget = document.head || document.body || document.documentElement;
   if (!mountTarget) return false;
 
-  resetVideoSwipesCount();
+  const videosViewedCount = meta?.videosViewedCount ?? readVideoSwipesCount();
+
+  // Remove any previous Vignette script tag so subsequent milestones (20, 30...) can trigger cleanly
+  const existing = document.getElementById(VIGNETTE_SCRIPT_ID);
+  if (existing && existing.parentNode) {
+    existing.parentNode.removeChild(existing);
+  }
+
+  writeLastAdAtVideoIndex(videosViewedCount);
   writeLastVignetteShownAt(Date.now());
 
   const script = document.createElement('script');
@@ -326,40 +430,163 @@ export function injectVignetteScript(): boolean {
   script.dataset.zone = vignetteConfig.zoneId;
   script.setAttribute(VIGNETTE_SCRIPT_ATTR, '1');
 
+  if (import.meta.env.DEV) {
+    script.onload = () => {
+      logVignetteDev('Script loaded successfully', {
+        reelIndex: meta?.reelIndex,
+        videosViewedCount,
+        lastAdAtVideoIndex: readLastAdAtVideoIndex(),
+        feedSource: meta?.feedSource,
+        status: 'loaded',
+      });
+    };
+    script.onerror = () => {
+      console.warn(
+        `[Monetag Vignette ${vignetteConfig.zoneId}] Blocked by browser/ad-blocker or failed to load`,
+        {
+          reelIndex: meta?.reelIndex,
+          videosViewedCount,
+          lastAdAtVideoIndex: readLastAdAtVideoIndex(),
+          feedSource: meta?.feedSource,
+          status: 'blocked_or_error',
+        }
+      );
+    };
+  }
+
   mountTarget.appendChild(script);
   return true;
 }
 
+export interface RunVignetteOptions {
+  countSwipe?: boolean;
+  reelId?: string;
+  reelIndex?: number;
+  feedSource?: string;
+}
+
 /**
  * Single authoritative entry point for running Monetag Vignette (zone 12564007).
- * Enforces window.__HD_BLOCK_VIGNETTE__, window.__HD_OFFER_SHEET_OPEN__, modal/search/bio guards,
- * 90s initial delay (or first offer opened), 90s cooldown across storages, and 12-video swipe count.
+ * Counts unique videos across Reels & Nearby, triggers strictly every 10 videos (10, 20, 30...),
+ * prevents duplicates via lastAdAtVideoIndex + seenReelIds in sessionStorage/refs,
+ * verifies the Monetag meta tag, and keeps cooldown & high-intent bypass guards intact.
  */
 export function runVignetteIfAllowed(
   ctx: VignetteGuardContext,
-  options: { countSwipe?: boolean } = {}
+  options: RunVignetteOptions = {}
 ): boolean {
+  const isNewUniqueVideo = options.countSwipe
+    ? options.reelId
+      ? recordSeenReelId(options.reelId)
+      : true
+    : false;
+
+  const videosViewedCount =
+    options.countSwipe && isNewUniqueVideo
+      ? incrementVideoSwipesCount()
+      : readVideoSwipesCount();
+
+  const lastAdAtVideoIndex = readLastAdAtVideoIndex();
+
   if (!vignetteConfig.enabled) return false;
-  if (isVignetteBlocked()) return false;
+
+  if (!hasMonetagMetaTag()) {
+    logVignetteDev('Skipped: monetag meta tag missing', {
+      reelIndex: options.reelIndex,
+      videosViewedCount,
+      lastAdAtVideoIndex,
+      feedSource: options.feedSource,
+      status: 'missing_meta',
+    });
+    return false;
+  }
+
+  if (isVignetteBlocked()) {
+    logVignetteDev('Skipped: blocked by offer/nav bypass guard', {
+      reelIndex: options.reelIndex,
+      videosViewedCount,
+      lastAdAtVideoIndex,
+      feedSource: options.feedSource,
+      status: 'guard_blocked',
+    });
+    return false;
+  }
+
   if (ctx.isBioEntry || ctx.isSearching || ctx.isOfferSheetOpen || ctx.isOtherModalOpen) {
+    logVignetteDev('Skipped: modal/search/bio guard active', {
+      reelIndex: options.reelIndex,
+      videosViewedCount,
+      lastAdAtVideoIndex,
+      feedSource: options.feedSource,
+      status: 'context_blocked',
+    });
     return false;
   }
 
   const now = ctx.now ?? Date.now();
   const suppressUntil = readSuppressUntil();
   if (suppressUntil > now) {
+    logVignetteDev('Skipped: temporary post-action suppression active', {
+      reelIndex: options.reelIndex,
+      videosViewedCount,
+      lastAdAtVideoIndex,
+      feedSource: options.feedSource,
+      status: 'suppressed',
+    });
     return false;
   }
 
-  const swipesCount = options.countSwipe
-    ? incrementVideoSwipesCount()
-    : readVideoSwipesCount();
-
-  if (!shouldTriggerVignette(swipesCount, { ...ctx, now })) {
+  if (options.countSwipe && !isNewUniqueVideo) {
+    logVignetteDev('Video already counted in session (deduplicated)', {
+      reelIndex: options.reelIndex,
+      videosViewedCount,
+      lastAdAtVideoIndex,
+      feedSource: options.feedSource,
+      status: 'already_seen',
+    });
     return false;
   }
 
-  return injectVignetteScript();
+  const isMilestone =
+    videosViewedCount >= vignetteConfig.swipeInterval &&
+    videosViewedCount % vignetteConfig.swipeInterval === 0;
+
+  if (!shouldTriggerVignette(videosViewedCount, { ...ctx, now })) {
+    const lastShownAt = readLastVignetteShownAt();
+    const inCooldown =
+      lastShownAt > 0 && now - lastShownAt < vignetteConfig.cooldownSeconds * 1000;
+    const status =
+      lastAdAtVideoIndex === videosViewedCount
+        ? 'already_shown_for_milestone'
+        : isMilestone && inCooldown
+        ? 'cooldown_active'
+        : 'waiting_for_milestone';
+
+    logVignetteDev('Not triggered yet', {
+      reelIndex: options.reelIndex,
+      videosViewedCount,
+      lastAdAtVideoIndex,
+      feedSource: options.feedSource,
+      status,
+    });
+    return false;
+  }
+
+  const injected = injectVignetteScript({
+    reelIndex: options.reelIndex,
+    videosViewedCount,
+    feedSource: options.feedSource,
+  });
+
+  logVignetteDev(injected ? 'Triggered Vignette script' : 'Injection skipped', {
+    reelIndex: options.reelIndex,
+    videosViewedCount,
+    lastAdAtVideoIndex: readLastAdAtVideoIndex(),
+    feedSource: options.feedSource,
+    status: injected ? 'invoked' : 'skipped',
+  });
+
+  return injected;
 }
 
 export function recordVideoSwipeAndMaybeShowVignette(ctx: VignetteGuardContext): boolean {

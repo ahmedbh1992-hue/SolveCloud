@@ -1270,17 +1270,20 @@ export default function App() {
     cartOpen,
   ]);
 
-  const handleVideoSwipe = useCallback(() => {
-    runVignetteIfAllowed(
-      {
-        isBioEntry: bioEntryRef.current,
-        isSearching: vignetteGuardsRef.current.isSearching,
-        isOfferSheetOpen: vignetteGuardsRef.current.isOfferSheetOpen,
-        isOtherModalOpen: vignetteGuardsRef.current.isOtherModalOpen,
-      },
-      { countSwipe: true }
-    );
-  }, []);
+  const handleVideoSwipe = useCallback(
+    (reelId: string, reelIndex: number, feedSource?: 'reels' | 'nearby') => {
+      runVignetteIfAllowed(
+        {
+          isBioEntry: bioEntryRef.current,
+          isSearching: vignetteGuardsRef.current.isSearching,
+          isOfferSheetOpen: vignetteGuardsRef.current.isOfferSheetOpen,
+          isOtherModalOpen: vignetteGuardsRef.current.isOtherModalOpen,
+        },
+        { countSwipe: true, reelId, reelIndex, feedSource }
+      );
+    },
+    []
+  );
 
   const handleRecordView = useCallback(
     async (reel: ReelPost) => {
@@ -1606,6 +1609,7 @@ export default function App() {
                 onOpenCreatorProfile={handleOpenCreatorProfile}
                 onRecordView={handleRecordView}
                 onVideoSwipe={handleVideoSwipe}
+                feedSource="reels"
                 onResetCountryFilter={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
                 onContactAdminActivation={handleContactAdminActivation}
                 userPriceVotes={userPriceVotes}
@@ -1719,6 +1723,7 @@ export default function App() {
                   onOpenCreatorProfile={handleOpenCreatorProfile}
                   onRecordView={handleRecordView}
                   onVideoSwipe={handleVideoSwipe}
+                  feedSource="nearby"
                   onResetCountryFilter={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
                   onContactAdminActivation={handleContactAdminActivation}
                   userPriceVotes={userPriceVotes}

@@ -60,7 +60,8 @@ interface ReelsFeedProps {
   onCopyPromo: (code: string) => void;
   onOpenCreatorProfile: (username: string) => void;
   onRecordView: (reel: ReelPost) => void;
-  onVideoSwipe?: (reelId: string) => void;
+  onVideoSwipe?: (reelId: string, reelIndex: number, feedSource?: 'reels' | 'nearby') => void;
+  feedSource?: 'reels' | 'nearby';
   onResetCountryFilter: () => void;
   onContactAdminActivation?: (reel: ReelPost) => void;
   userPriceVotes?: Record<string, PriceVoteOption>;
@@ -83,6 +84,7 @@ export function ReelsFeed({
   onOpenCreatorProfile,
   onRecordView,
   onVideoSwipe,
+  feedSource = 'reels',
   onResetCountryFilter,
   onContactAdminActivation,
   userPriceVotes = {},
@@ -226,7 +228,7 @@ export function ReelsFeed({
     };
   }, [activeReelId, activeReelHasPrice]);
 
-  // Report genuine user swipes between different reels (skip initial mount & programmatic jumps)
+  // Report unique viewed/scrolled reels (including initial reel #1; deduplicated in sessionStorage)
   useEffect(() => {
     if (!activeReelId) return;
     if (skipNextSwipeCountRef.current) {
@@ -234,15 +236,11 @@ export function ReelsFeed({
       prevActiveReelIdRef.current = activeReelId;
       return;
     }
-    if (prevActiveReelIdRef.current === null) {
-      prevActiveReelIdRef.current = activeReelId;
-      return;
-    }
     if (prevActiveReelIdRef.current !== activeReelId) {
       prevActiveReelIdRef.current = activeReelId;
-      onVideoSwipe?.(activeReelId);
+      onVideoSwipe?.(activeReelId, activeIndex, feedSource);
     }
-  }, [activeReelId, onVideoSwipe]);
+  }, [activeReelId, activeIndex, feedSource, onVideoSwipe]);
 
   // Jump immediately to focused reel (from search by code, deep link ?deal=ID/?code=105, or profile)
   useEffect(() => {
@@ -962,65 +960,68 @@ export function ReelsFeed({
                 {showVoteBanner && (
                   <div
                     role="group"
+                    dir={lang === 'ar' ? 'rtl' : 'ltr'}
                     aria-label={lang === 'ar' ? 'رأيك في الثمن؟' : 'Price fair?'}
                     onClick={(e) => e.stopPropagation()}
-                    className={`w-fit max-w-full mb-1.5 flex items-center gap-1.5 rounded-full bg-[#09090b]/80 backdrop-blur-md border border-white/20 py-1 px-2.5 text-xs whitespace-nowrap shadow-lg shadow-black/50 transition-opacity duration-500 ${
+                    className={`w-fit max-w-full overflow-hidden mb-1.5 me-2 sm:me-0 flex flex-col sm:flex-row sm:items-center gap-1.5 rounded-2xl bg-[#09090b]/85 backdrop-blur-md border border-white/20 px-2.5 py-1.5 shadow-lg shadow-black/50 transition-opacity duration-500 ${
                       voteBannerVisible
                         ? 'opacity-100'
                         : 'opacity-0 pointer-events-none'
                     }`}
                   >
-                    <span className="text-white font-semibold whitespace-nowrap shrink-0">
+                    <span className="text-[11px] sm:text-xs text-white font-semibold leading-none whitespace-nowrap shrink-0 text-start">
                       {lang === 'ar' ? 'رأيك في الثمن؟' : 'Price fair?'}
                     </span>
-                    {(
-                      [
-                        {
-                          key: 'deal' as const,
-                          emoji: '🔥',
-                          label: lang === 'ar' ? 'لقطة' : 'Deal',
-                          activeClass: 'bg-emerald-500/35 border-emerald-400/70 text-emerald-100',
-                        },
-                        {
-                          key: 'fair' as const,
-                          emoji: '👌',
-                          label: lang === 'ar' ? 'مناسب' : 'Fair',
-                          activeClass: 'bg-amber-500/35 border-amber-400/70 text-amber-100',
-                        },
-                        {
-                          key: 'high' as const,
-                          emoji: '💸',
-                          label: lang === 'ar' ? 'غالي' : 'High',
-                          activeClass: 'bg-rose-500/35 border-rose-400/70 text-rose-100',
-                        },
-                      ]
-                    ).map((opt) => {
-                      const isSelected = currentUserVote === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onPriceVote?.(reel, opt.key);
-                            if (voteTimerRef.current !== null) {
-                              window.clearTimeout(voteTimerRef.current);
-                              voteTimerRef.current = null;
-                            }
-                            setVoteBannerVisible(false);
-                          }}
-                          aria-pressed={isSelected}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-semibold leading-none whitespace-nowrap shrink-0 transition-colors ${
-                            isSelected
-                              ? opt.activeClass
-                              : 'bg-white/[0.12] hover:bg-white/[0.22] border-white/20 text-white'
-                          }`}
-                        >
-                          <span aria-hidden="true">{opt.emoji}</span>
-                          <span>{opt.label}</span>
-                        </button>
-                      );
-                    })}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          {
+                            key: 'deal' as const,
+                            emoji: '🔥',
+                            label: lang === 'ar' ? 'لقطة' : 'Deal',
+                            activeClass: 'bg-emerald-500/35 border-emerald-400/70 text-emerald-100',
+                          },
+                          {
+                            key: 'fair' as const,
+                            emoji: '👌',
+                            label: lang === 'ar' ? 'مناسب' : 'Fair',
+                            activeClass: 'bg-amber-500/35 border-amber-400/70 text-amber-100',
+                          },
+                          {
+                            key: 'high' as const,
+                            emoji: '💸',
+                            label: lang === 'ar' ? 'غالي' : 'High',
+                            activeClass: 'bg-rose-500/35 border-rose-400/70 text-rose-100',
+                          },
+                        ]
+                      ).map((opt) => {
+                        const isSelected = currentUserVote === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onPriceVote?.(reel, opt.key);
+                              if (voteTimerRef.current !== null) {
+                                window.clearTimeout(voteTimerRef.current);
+                                voteTimerRef.current = null;
+                              }
+                              setVoteBannerVisible(false);
+                            }}
+                            aria-pressed={isSelected}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] sm:text-xs font-semibold leading-none whitespace-nowrap transition-colors ${
+                              isSelected
+                                ? opt.activeClass
+                                : 'bg-white/[0.12] hover:bg-white/[0.22] border-white/20 text-white'
+                            }`}
+                          >
+                            <span aria-hidden="true">{opt.emoji}</span>
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
