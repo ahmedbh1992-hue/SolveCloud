@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Star,
@@ -11,17 +11,23 @@ import {
   Crosshair,
   Loader2,
   Info,
+  Video,
+  ImagePlus,
 } from 'lucide-react';
-import type { Language, LocationFilter, ReelPost } from '../types';
+import type { Language, LocationFilter, ReelPost, UserProfile } from '../types';
 import { formatCompactNumber, getTranslations } from '../lib/i18n';
 import { USD_TO_MAD_RATE } from '../lib/firebase';
 import { formatReelLocation } from '../data/locations';
 import { formatDetectedGeoLabel, type DetectedGeoInfo } from '../lib/geoDetect';
-import { ReelCoverImage } from './ReelCoverImage';
+import { formatDealCode } from '../lib/dealCode';
+import { isReelOwner } from '../lib/reelStatus';
+import { NearbyVideoPreview } from './NearbyVideoPreview';
 
 interface ShopViewProps {
   reels: ReelPost[];
   lang: Language;
+  currentUser?: UserProfile | null;
+  canManageAll?: boolean;
   locationFilter?: LocationFilter;
   locationLabel?: string;
   isLocationFiltered?: boolean;
@@ -29,6 +35,8 @@ interface ShopViewProps {
   gpsLoading?: boolean;
   onResetLocation?: () => void;
   onDetectExactGps?: () => void;
+  onSwitchToReels?: () => void;
+  onEditReel?: (reel: ReelPost) => void;
   onSelectProduct: (reel: ReelPost) => void;
   onQuickAddToCart: (reel: ReelPost) => void;
   onWatchReel: (reelId: string) => void;
@@ -41,6 +49,8 @@ const LIMITED_LOCAL_THRESHOLD = 4;
 export function ShopView({
   reels,
   lang,
+  currentUser = null,
+  canManageAll = false,
   locationFilter,
   locationLabel,
   isLocationFiltered = false,
@@ -48,6 +58,8 @@ export function ShopView({
   gpsLoading = false,
   onResetLocation,
   onDetectExactGps,
+  onSwitchToReels,
+  onEditReel,
   onSelectProduct,
   onQuickAddToCart,
   onWatchReel,
@@ -57,6 +69,88 @@ export function ShopView({
   const t = getTranslations(lang);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+
+  // Single-active muted video preview coordination (saves memory & bandwidth)
+  const [hoveredReelId, setHoveredReelId] = useState<string | null>(null);
+  const [visibleActiveId, setVisibleActiveId] = useState<string | null>(null);
+  const [playingReelId, setPlayingReelId] = useState<string | null>(null);
+  const [coverAvailability, setCoverAvailability] = useState<Record<string, boolean>>({});
+  const cardElementsRef = useRef<Map<string, HTMLElement>>(new Map());
+  const visibilityRatiosRef = useRef<Map<string, number>>(new Map());
+  const observerRef = useRef<IntersectionObserver | null>(null);
+
+  const pickBestVisibleCard = useCallback(() => {
+    let bestId: string | null = null;
+    let bestRatio = 0.35;
+    visibilityRatiosRef.current.forEach((ratio, id) => {
+      if (ratio > bestRatio) {
+        bestRatio = ratio;
+        bestId = id;
+      }
+    });
+    setVisibleActiveId((prev) => (prev === bestId ? prev : bestId));
+  }, []);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.reelId;
+          if (!id) continue;
+          if (entry.isIntersecting) {
+            visibilityRatiosRef.current.set(id, entry.intersectionRatio);
+          } else {
+            visibilityRatiosRef.current.delete(id);
+          }
+        }
+        pickBestVisibleCard();
+      },
+      { threshold: [0, 0.35, 0.55, 0.75, 0.95] }
+    );
+    observerRef.current = observer;
+
+    cardElementsRef.current.forEach((el) => {
+      observer.observe(el);
+    });
+
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [pickBestVisibleCard]);
+
+  const registerCardRef = useCallback(
+    (reelId: string) => (el: HTMLElement | null) => {
+      const prev = cardElementsRef.current.get(reelId);
+      if (prev && observerRef.current) {
+        observerRef.current.unobserve(prev);
+      }
+      if (el) {
+        cardElementsRef.current.set(reelId, el);
+        observerRef.current?.observe(el);
+      } else {
+        cardElementsRef.current.delete(reelId);
+        visibilityRatiosRef.current.delete(reelId);
+      }
+    },
+    []
+  );
+
+  const activePreviewId = hoveredReelId ?? visibleActiveId;
+
+  const handleCoverAvailability = useCallback((reelId: string, hasCover: boolean) => {
+    setCoverAvailability((prev) =>
+      prev[reelId] === hasCover ? prev : { ...prev, [reelId]: hasCover }
+    );
+  }, []);
+
+  const handlePlayingState = useCallback((reelId: string, isPlaying: boolean) => {
+    setPlayingReelId((prev) => {
+      if (isPlaying) return reelId;
+      return prev === reelId ? null : prev;
+    });
+  }, []);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -159,10 +253,9 @@ export function ShopView({
     return Math.round(((orig - price) / orig) * 100);
   };
 
-  const getCardLocationBadge = (reel: ReelPost): string | null => {
-    if (!reel.country || reel.country === 'GLOBAL') return null;
+  const getCardLocationBadge = (reel: ReelPost): string => {
     const formatted = formatReelLocation(reel, lang);
-    return formatted && formatted !== 'Global' && formatted !== 'عالمي' ? formatted : null;
+    return formatted || (lang === 'ar' ? 'عالمي' : 'Global');
   };
 
   const renderCard = (reel: ReelPost, isLocalHighlight: boolean) => {
@@ -171,6 +264,12 @@ export function ShopView({
     const rating = reel.rating ?? 4.7;
     const sold = reel.soldCount ?? Math.max(12, Math.floor(reel.viewsCount / 30));
     const locationBadge = getCardLocationBadge(reel);
+    const formattedCode = formatDealCode(reel.dealCode);
+    const isLocalCard = Boolean(reel.country && reel.country !== 'GLOBAL');
+    const isActivePreview = activePreviewId === reel.id;
+    const isPlayingLive = playingReelId === reel.id;
+    const hasCover = coverAvailability[reel.id] ?? true;
+    const canEditThisReel = Boolean(onEditReel && (canManageAll || isReelOwner(reel, currentUser)));
     const cardTitle =
       reel.productTitle ||
       reel.caption ||
@@ -179,46 +278,122 @@ export function ShopView({
     return (
       <article
         key={reel.id}
-        className={`group bg-zinc-900/70 backdrop-blur-sm border rounded-2xl overflow-hidden flex flex-col ${
-          isLocalHighlight ? 'border-rose-400/35' : 'border-white/10'
+        ref={registerCardRef(reel.id)}
+        data-reel-id={reel.id}
+        onMouseEnter={() => setHoveredReelId(reel.id)}
+        onMouseLeave={() =>
+          setHoveredReelId((prev) => (prev === reel.id ? null : prev))
+        }
+        className={`group bg-zinc-900/70 backdrop-blur-sm border rounded-2xl overflow-hidden flex flex-col transition-colors ${
+          isActivePreview
+            ? 'border-rose-400/60'
+            : isLocalHighlight
+            ? 'border-rose-400/35'
+            : 'border-white/10'
         }`}
       >
-        {/* Deal Media */}
+        {/* Deal Video Media — clicking opens the Reels player directly on this video */}
         <div className="relative aspect-[4/5] bg-zinc-950 overflow-hidden">
           <button
             type="button"
-            onClick={() => onSelectProduct(reel)}
-            className="w-full h-full block text-start"
+            onClick={() => onWatchReel(reel.id)}
+            aria-label={`${t.watchReel}: ${cardTitle}`}
+            className="w-full h-full block text-start focus:outline-none"
           >
-            <ReelCoverImage
+            <NearbyVideoPreview
               reel={reel}
               alt={cardTitle}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-              fallbackClassName="w-full h-full bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 flex items-center justify-center text-zinc-400"
-              iconClassName="w-6 h-6"
+              isActivePreview={isActivePreview}
+              onHasCoverChange={(present) => handleCoverAvailability(reel.id, present)}
+              onPlayingChange={(playing) => handlePlayingState(reel.id, playing)}
             />
           </button>
 
-          {discountPct > 0 && (
-            <span className="absolute top-2.5 start-2.5 px-2.5 py-0.5 rounded-full bg-rose-500 text-white text-[11px] font-mono tabular-nums font-semibold shadow-md shadow-rose-500/20">
-              -{discountPct}%
+          {/* Subtle legibility gradient over video edges */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/65 via-black/20 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+
+          {/* Top-start: Deal code badge (#110) + optional discount */}
+          <div className="pointer-events-none absolute top-2 start-2 flex flex-wrap items-center gap-1 max-w-[calc(100%-3.5rem)]">
+            {formattedCode && (
+              <span
+                dir="ltr"
+                className="inline-flex items-center px-2 py-0.5 rounded-full bg-gradient-to-b from-sky-500 to-blue-600 border border-sky-300/80 text-white text-[10px] font-black font-mono tabular-nums leading-none shadow-md shadow-sky-500/30"
+              >
+                {formattedCode}
+              </span>
+            )}
+            {discountPct > 0 && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-mono tabular-nums font-semibold leading-none shadow-md shadow-rose-500/20">
+                -{discountPct}%
+              </span>
+            )}
+          </div>
+
+          {/* Top-end: Clear video indicator badge + optional Change Cover button */}
+          <div className="absolute top-2 end-2 flex items-center gap-1">
+            <span
+              className={`pointer-events-none inline-flex items-center gap-1 px-1.5 py-1 rounded-full backdrop-blur-md border text-[10px] font-semibold leading-none transition-colors ${
+                isPlayingLive
+                  ? 'bg-rose-500/85 border-rose-300/70 text-white'
+                  : 'bg-[#09090b]/70 border-white/15 text-zinc-100'
+              }`}
+              title={lang === 'ar' ? 'فيديو' : 'Video'}
+            >
+              <Video className="w-3 h-3 shrink-0" />
+              {isPlayingLive && (
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+              )}
             </span>
+
+            {canEditThisReel && hasCover && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditReel?.(reel);
+                }}
+                aria-label={lang === 'ar' ? 'تغيير الغلاف' : 'Change Cover'}
+                title={lang === 'ar' ? 'تغيير الغلاف' : 'Change Cover'}
+                className="w-6 h-6 rounded-full bg-[#09090b]/75 hover:bg-[#09090b]/95 backdrop-blur-md border border-white/20 text-zinc-100 flex items-center justify-center transition-colors"
+              >
+                <ImagePlus className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* Missing-cover action button for owners/admins (never leaves card empty) */}
+          {canEditThisReel && !hasCover && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEditReel?.(reel);
+              }}
+              className="absolute top-[54%] left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#09090b]/85 hover:bg-zinc-900 border border-white/25 text-[10px] font-semibold text-zinc-100 whitespace-nowrap shadow-lg transition-colors"
+            >
+              <ImagePlus className="w-3 h-3 text-rose-400 shrink-0" />
+              <span>{lang === 'ar' ? 'تغيير الغلاف' : 'Set Cover'}</span>
+            </button>
           )}
 
-          {/* City / Area badge when available */}
-          {locationBadge && (
-            <span className="absolute bottom-2.5 start-2.5 max-w-[calc(100%-3.5rem)] inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#09090b]/75 backdrop-blur-md border border-white/15 text-[10px] font-medium text-zinc-100 truncate">
+          {/* Bottom-start: City / Area badge */}
+          <span className="pointer-events-none absolute bottom-2 start-2 max-w-[calc(100%-3.25rem)] inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#09090b]/75 backdrop-blur-md border border-white/15 text-[10px] font-medium text-zinc-100 truncate">
+            {isLocalCard ? (
               <MapPin className="w-2.5 h-2.5 text-rose-400 shrink-0" />
-              <span className="truncate">{locationBadge}</span>
-            </span>
-          )}
+            ) : (
+              <Globe className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+            )}
+            <span className="truncate">{locationBadge}</span>
+          </span>
 
+          {/* Bottom-end: Direct Play / Open Reel button */}
           <button
             type="button"
             onClick={() => onWatchReel(reel.id)}
             aria-label={t.watchReel}
             title={t.watchReel}
-            className="absolute bottom-2.5 end-2.5 w-8 h-8 rounded-full bg-[#09090b]/70 hover:bg-[#09090b]/90 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors"
+            className="absolute bottom-2 end-2 w-8 h-8 rounded-full bg-rose-500/90 hover:bg-rose-500 backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow-md shadow-black/40 transition-colors"
           >
             <Play className="w-3.5 h-3.5 fill-white ms-0.5" />
           </button>
@@ -229,7 +404,7 @@ export function ShopView({
           <div className="space-y-1">
             <button
               type="button"
-              onClick={() => onSelectProduct(reel)}
+              onClick={() => onWatchReel(reel.id)}
               className="text-start w-full"
             >
               <h2 className="text-xs sm:text-sm font-semibold text-white line-clamp-2 leading-snug group-hover:text-rose-400 transition-colors">
@@ -248,11 +423,20 @@ export function ShopView({
               </span>
             </div>
 
-            <div className="flex items-center gap-1 text-[11px] text-zinc-400 truncate">
-              {reel.isVerifiedLink && (
-                <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-              )}
-              <span className="truncate">{reel.authorName}</span>
+            <div className="flex items-center justify-between gap-1.5 text-[11px] text-zinc-400">
+              <div className="flex items-center gap-1 truncate min-w-0">
+                {reel.isVerifiedLink && (
+                  <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+                )}
+                <span className="truncate">{reel.authorName}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectProduct(reel)}
+                className="text-[10px] font-medium text-zinc-400 hover:text-zinc-100 underline underline-offset-2 shrink-0 transition-colors"
+              >
+                {lang === 'ar' ? 'التفاصيل' : 'Details'}
+              </button>
             </div>
           </div>
 
@@ -365,6 +549,17 @@ export function ShopView({
                       ? 'GPS دقيق'
                       : 'Exact GPS'}
                   </span>
+                </button>
+              )}
+
+              {onSwitchToReels && (
+                <button
+                  type="button"
+                  onClick={onSwitchToReels}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-[11px] text-zinc-100 font-semibold transition-colors"
+                >
+                  <Play className="w-3 h-3 fill-rose-400 text-rose-400 shrink-0" />
+                  <span>{lang === 'ar' ? 'خلاصة الريلز' : 'Reels Feed'}</span>
                 </button>
               )}
             </div>

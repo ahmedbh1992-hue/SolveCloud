@@ -106,6 +106,7 @@ import { LegalModal } from './components/LegalModal';
 import { ProfileView } from './components/ProfileView';
 import { AdminPanel } from './components/AdminPanel';
 import { ShopView } from './components/ShopView';
+import { NearbyFloatingBar } from './components/NearbyFloatingBar';
 import { ProductSheet } from './components/ProductSheet';
 import { formatPriceDisplay } from './lib/price';
 import { OfferDetailsSheet } from './components/OfferDetailsSheet';
@@ -201,6 +202,7 @@ export default function App() {
   const t = getTranslations(lang);
 
   const [activeTab, setActiveTab] = useState<NavTab>('reels');
+  const [nearbyViewMode, setNearbyViewMode] = useState<'reels' | 'grid'>('reels');
   const [locationFilter, setLocationFilter] = useState<LocationFilter>(
     () => readSavedManualLocation() ?? DEFAULT_LOCATION_FILTER
   );
@@ -644,6 +646,60 @@ export default function App() {
 
   const isLocationFiltered = locationFilter.country !== 'GLOBAL';
   const activeLocationLabel = formatReelLocation(locationFilter, lang);
+
+  // Nearby vertical Reels feed data: strictly filtered by detected/selected city or area
+  // when matches exist, with a graceful nearest-first fallback so the feed is never blank.
+  const nearbyFeedData = useMemo(() => {
+    if (!isLocationFiltered || locationFilter.country === 'GLOBAL') {
+      return {
+        reels: visibleReels,
+        localCount: visibleReels.length,
+        usingFallback: false,
+      };
+    }
+
+    const activeCountry = locationFilter.country;
+    const activeCity = locationFilter.city || 'ALL';
+    const activeNeighborhood = locationFilter.neighborhood || 'ALL';
+    const localThreshold = activeCity !== 'ALL' ? 2 : 1;
+
+    const scored = visibleReels.map((reel, idx) => {
+      const rc = reel.country || 'GLOBAL';
+      let score = 0;
+      if (rc === activeCountry) {
+        if (
+          activeCity !== 'ALL' &&
+          activeNeighborhood !== 'ALL' &&
+          reel.city === activeCity &&
+          reel.neighborhood === activeNeighborhood
+        ) {
+          score = 3;
+        } else if (activeCity !== 'ALL' && reel.city === activeCity) {
+          score = 2;
+        } else {
+          score = 1;
+        }
+      }
+      return { reel, score, idx };
+    });
+
+    scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+    const localMatches = scored.filter((item) => item.score >= localThreshold).map((item) => item.reel);
+
+    if (localMatches.length > 0) {
+      return {
+        reels: localMatches,
+        localCount: localMatches.length,
+        usingFallback: false,
+      };
+    }
+
+    return {
+      reels: scored.map((item) => item.reel),
+      localCount: 0,
+      usingFallback: true,
+    };
+  }, [visibleReels, locationFilter, isLocationFiltered]);
 
   const cartCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -1284,7 +1340,9 @@ export default function App() {
               setBioSearchHintVisible(false);
               setSearchOpen(true);
             }}
-            floatingOverVideo={activeTab === 'reels'}
+            floatingOverVideo={
+              activeTab === 'reels' || (activeTab === 'shop' && nearbyViewMode === 'reels')
+            }
             backToSearchCode={activeTab === 'reels' ? lastSearchCode : null}
             highlightSearch={bioSearchPulse}
             showSearchHint={bioSearchHintVisible}
@@ -1322,27 +1380,76 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'shop' && (
-            <ShopView
-              reels={visibleReels}
-              lang={lang}
-              locationFilter={locationFilter}
-              locationLabel={activeLocationLabel}
-              isLocationFiltered={isLocationFiltered}
-              detectedGeo={detectedGeo}
-              gpsLoading={gpsLoading}
-              onResetLocation={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
-              onDetectExactGps={handleDetectExactGps}
-              cartCount={cartCount}
-              onSelectProduct={setProductSheetReel}
-              onQuickAddToCart={(reel) => handleAddToCart(reel)}
-              onWatchReel={(id) => {
-                setFocusedReelId(id);
-                setActiveTab('reels');
-              }}
-              onOpenCart={() => setCartOpen(true)}
-            />
-          )}
+          {activeTab === 'shop' &&
+            (nearbyViewMode === 'reels' ? (
+              <div className="lg:ps-[220px]">
+                <NearbyFloatingBar
+                  lang={lang}
+                  locationLabel={activeLocationLabel}
+                  isLocationFiltered={isLocationFiltered}
+                  localCount={nearbyFeedData.localCount}
+                  usingFallback={nearbyFeedData.usingFallback}
+                  gpsLoading={gpsLoading}
+                  onResetGlobal={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
+                  onDetectExactGps={handleDetectExactGps}
+                  onSwitchToGrid={() => setNearbyViewMode('grid')}
+                />
+                <ReelsFeed
+                  reels={nearbyFeedData.reels}
+                  user={user}
+                  lang={lang}
+                  focusedReelId={focusedReelId}
+                  onClearFocusedReel={() => setFocusedReelId(null)}
+                  onToggleLike={handleToggleLike}
+                  onToggleSave={handleToggleSave}
+                  onToggleFollow={handleToggleFollow}
+                  onOpenComments={setCommentsReel}
+                  onOpenReport={setReportReel}
+                  onVisitOffer={handleVisitOffer}
+                  onOpenProduct={(reel) => setOfferSheetReelId(reel.id)}
+                  onCopyPromo={handleCopyPromo}
+                  onOpenCreatorProfile={handleOpenCreatorProfile}
+                  onRecordView={handleRecordView}
+                  onVideoSwipe={handleVideoSwipe}
+                  onResetCountryFilter={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
+                  onContactAdminActivation={handleContactAdminActivation}
+                  userPriceVotes={userPriceVotes}
+                  onPriceVote={handlePriceVote}
+                  canManageAll={canAccessAdmin}
+                />
+              </div>
+            ) : (
+              <ShopView
+                reels={visibleReels}
+                lang={lang}
+                currentUser={user}
+                canManageAll={canAccessAdmin}
+                locationFilter={locationFilter}
+                locationLabel={activeLocationLabel}
+                isLocationFiltered={isLocationFiltered}
+                detectedGeo={detectedGeo}
+                gpsLoading={gpsLoading}
+                onResetLocation={() => handleChangeLocation(DEFAULT_LOCATION_FILTER)}
+                onDetectExactGps={handleDetectExactGps}
+                onSwitchToReels={() => setNearbyViewMode('reels')}
+                onEditReel={(reel) => {
+                  setEditingReel(reel);
+                  setActiveTab('publish');
+                }}
+                cartCount={cartCount}
+                onSelectProduct={setProductSheetReel}
+                onQuickAddToCart={(reel) => handleAddToCart(reel)}
+                onWatchReel={(id) => {
+                  const existsInNearby = nearbyFeedData.reels.some((r) => r.id === id);
+                  if (!existsInNearby) {
+                    setLocationFilter(DEFAULT_LOCATION_FILTER);
+                  }
+                  setFocusedReelId(id);
+                  setNearbyViewMode('reels');
+                }}
+                onOpenCart={() => setCartOpen(true)}
+              />
+            ))}
 
           {activeTab === 'seo' && (
             <SeoGuidesView
