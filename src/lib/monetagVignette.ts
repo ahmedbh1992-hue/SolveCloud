@@ -18,14 +18,16 @@ const VIGNETTE_STORAGE_KEYS = {
   lastShown: 'hd_vignette_last_shown',
   scrollCount: 'hd_vignette_scroll_count',
   lastAdAtVideoIndex: 'hd_vignette_last_ad_video_index',
-  seenReelIds: 'hd_vignette_seen_reel_ids',
+  lastCountedReelId: 'hd_vignette_last_counted_reel_id',
   offerOpened: 'hd_vignette_offer_opened',
   suppressUntil: 'hd_vignette_suppress_until',
 } as const;
 
 let lastAdAtVideoIndexRef = 0;
 let lastAdShownAtRef = 0;
-const seenReelIdsMem = new Set<string>();
+let lastCountedReelIdRef = '';
+// Per-load cycle set (clears on refresh & after each ad milestone so users aren't permanently blocked)
+const seenReelIdsInCycle = new Set<string>();
 const MAX_TRACKED_SEEN_IDS = 300;
 
 declare global {
@@ -62,7 +64,6 @@ export function blockVignetteTemporarily(durationMs: number = DEFAULT_BYPASS_BLO
     window.__HD_BLOCK_VIGNETTE__ = false;
     window.__HD_BLOCK_VIGNETTE_TIMER__ = undefined;
   }, Math.max(0, durationMs));
-  suppressVignetteBriefly(Math.max(durationMs, 15000));
 }
 
 export function setOfferSheetOpenFlag(open: boolean): void {
@@ -110,6 +111,7 @@ export function installVignetteBypassClickGuard(): void {
     const bypassEl = rawTarget.closest('[data-ad-bypass="true"]');
     if (bypassEl) {
       blockVignetteTemporarily(DEFAULT_BYPASS_BLOCK_MS);
+      suppressVignetteBriefly(15000);
       event.stopPropagation();
       event.stopImmediatePropagation();
 
@@ -122,6 +124,9 @@ export function installVignetteBypassClickGuard(): void {
 
     if (isProtectedRegion(rawTarget)) {
       blockVignetteTemporarily(DEFAULT_BYPASS_BLOCK_MS);
+      if (rawTarget.closest('[data-offer-banner="true"]')) {
+        suppressVignetteBriefly(15000);
+      }
     }
   };
 
@@ -217,39 +222,52 @@ export function incrementVideoSwipesCount(): number {
   return next;
 }
 
-function readSeenReelIds(): Set<string> {
-  if (seenReelIdsMem.size > 0) return seenReelIdsMem;
+function readLastCountedReelId(): string {
+  if (lastCountedReelIdRef) return lastCountedReelIdRef;
   try {
-    const raw = sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.seenReelIds);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (const id of parsed) {
-          if (typeof id === 'string' && id) seenReelIdsMem.add(id);
-        }
-      }
-    }
+    const raw = sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.lastCountedReelId) || '';
+    if (raw) lastCountedReelIdRef = raw;
   } catch {
     // Ignore sessionStorage failures
   }
-  return seenReelIdsMem;
+  return lastCountedReelIdRef;
+}
+
+function writeLastCountedReelId(reelId: string): void {
+  const cleanId = (reelId || '').trim();
+  if (!cleanId) return;
+  lastCountedReelIdRef = cleanId;
+  try {
+    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.lastCountedReelId, cleanId);
+  } catch {
+    // Ignore sessionStorage failures
+  }
 }
 
 function recordSeenReelId(reelId: string): boolean {
   const cleanId = (reelId || '').trim();
   if (!cleanId) return true;
-  const seen = readSeenReelIds();
-  if (seen.has(cleanId)) {
+  // Never double-count the exact same active video after EN/AR toggle or tab switch
+  if (readLastCountedReelId() === cleanId) {
     return false;
   }
-  seen.add(cleanId);
-  try {
-    const list = Array.from(seen).slice(-MAX_TRACKED_SEEN_IDS);
-    sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.seenReelIds, JSON.stringify(list));
-  } catch {
-    // Ignore sessionStorage failures
+  if (seenReelIdsInCycle.has(cleanId)) {
+    writeLastCountedReelId(cleanId);
+    return false;
   }
+  if (seenReelIdsInCycle.size >= MAX_TRACKED_SEEN_IDS) {
+    seenReelIdsInCycle.clear();
+  }
+  seenReelIdsInCycle.add(cleanId);
+  writeLastCountedReelId(cleanId);
   return true;
+}
+
+function resetSeenCycleForNextMilestone(): void {
+  const currentId = readLastCountedReelId();
+  seenReelIdsInCycle.clear();
+  // Keep only the current reel ID so staying on it never double-counts
+  if (currentId) seenReelIdsInCycle.add(currentId);
 }
 
 export function readLastAdAtVideoIndex(): number {
@@ -301,20 +319,13 @@ function logVignetteDev(
 
 export function readLastVignetteShownAt(): number {
   let fromSession = 0;
-  let fromLocal = 0;
   try {
     const parsedSession = Number(sessionStorage.getItem(VIGNETTE_STORAGE_KEYS.lastShown) || 0);
     if (Number.isFinite(parsedSession) && parsedSession > 0) fromSession = parsedSession;
   } catch {
     // Ignore sessionStorage failures
   }
-  try {
-    const parsedLocal = Number(localStorage.getItem(VIGNETTE_STORAGE_KEYS.lastShown) || 0);
-    if (Number.isFinite(parsedLocal) && parsedLocal > 0) fromLocal = parsedLocal;
-  } catch {
-    // Ignore localStorage failures
-  }
-  return Math.max(lastAdShownAtRef, fromSession, fromLocal);
+  return Math.max(lastAdShownAtRef, fromSession);
 }
 
 export function writeLastVignetteShownAt(timestampMs: number): void {
@@ -325,11 +336,6 @@ export function writeLastVignetteShownAt(timestampMs: number): void {
     sessionStorage.setItem(VIGNETTE_STORAGE_KEYS.lastShown, val);
   } catch {
     // Ignore sessionStorage failures
-  }
-  try {
-    localStorage.setItem(VIGNETTE_STORAGE_KEYS.lastShown, val);
-  } catch {
-    // Ignore localStorage failures
   }
 }
 
@@ -384,16 +390,16 @@ export function shouldTriggerVignette(
     return false;
   }
 
-  // Fire strictly on every 10th unique video viewed (10, 20, 30...) once only
-  if (videosViewedCount < vignetteConfig.swipeInterval) {
-    return false;
-  }
-  if (videosViewedCount % vignetteConfig.swipeInterval !== 0) {
-    return false;
+  // Self-heal stale lastAdAtVideoIndex if storage was partially cleared
+  let lastAdIndex = readLastAdAtVideoIndex();
+  if (lastAdIndex > videosViewedCount) {
+    lastAdIndex = 0;
+    writeLastAdAtVideoIndex(0);
   }
 
-  const lastAdIndex = readLastAdAtVideoIndex();
-  if (lastAdIndex === videosViewedCount) {
+  // Fire after every 10 videos since the last shown milestone (10, 20, 30...);
+  // using >= delta ensures a cooldown/modal at video 20 doesn't skip until video 30.
+  if (videosViewedCount - lastAdIndex < vignetteConfig.swipeInterval) {
     return false;
   }
 
@@ -420,6 +426,7 @@ export function injectVignetteScript(meta?: {
     existing.parentNode.removeChild(existing);
   }
 
+  resetSeenCycleForNextMilestone();
   writeLastAdAtVideoIndex(videosViewedCount);
   writeLastVignetteShownAt(Date.now());
 
@@ -547,25 +554,26 @@ export function runVignetteIfAllowed(
     return false;
   }
 
-  const isMilestone =
-    videosViewedCount >= vignetteConfig.swipeInterval &&
-    videosViewedCount % vignetteConfig.swipeInterval === 0;
+  const effectiveLastAdIndex =
+    lastAdAtVideoIndex > videosViewedCount ? 0 : lastAdAtVideoIndex;
+  const videosSinceLastAd = videosViewedCount - effectiveLastAdIndex;
+  const isMilestoneDue = videosSinceLastAd >= vignetteConfig.swipeInterval;
 
   if (!shouldTriggerVignette(videosViewedCount, { ...ctx, now })) {
     const lastShownAt = readLastVignetteShownAt();
     const inCooldown =
       lastShownAt > 0 && now - lastShownAt < vignetteConfig.cooldownSeconds * 1000;
     const status =
-      lastAdAtVideoIndex === videosViewedCount
+      effectiveLastAdIndex === videosViewedCount
         ? 'already_shown_for_milestone'
-        : isMilestone && inCooldown
+        : isMilestoneDue && inCooldown
         ? 'cooldown_active'
         : 'waiting_for_milestone';
 
     logVignetteDev('Not triggered yet', {
       reelIndex: options.reelIndex,
       videosViewedCount,
-      lastAdAtVideoIndex,
+      lastAdAtVideoIndex: effectiveLastAdIndex,
       feedSource: options.feedSource,
       status,
     });
