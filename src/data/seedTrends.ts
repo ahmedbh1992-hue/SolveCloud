@@ -122,18 +122,18 @@ export const SEED_TRENDS: TrendItem[] = [
   },
   {
     id: 'seed-led-strip-lights',
-    titleAr: 'إضاءة LED شريطية ذكية RGB',
+    titleAr: 'شريط إضاءة LED للغرفة',
     titleEn: 'RGB LED Strip Lights',
     description:
-      'شرائط إضاءة LED متعددة الألوان مع ريموت أو تحكم بالتطبيق لتزيين الغرفة والمكتب بسهولة. قارن الأطوال والعروض.',
+      'شريط إضاءة ملون مع ريموت لتزيين غرفة النوم أو مكتب الألعاب بأجواء عصرية.',
     descriptionAr:
-      'شرائط إضاءة LED متعددة الألوان مع ريموت أو تحكم بالتطبيق لتزيين الغرفة والمكتب بسهولة. قارن الأطوال والعروض.',
+      'شريط إضاءة ملون مع ريموت لتزيين غرفة النوم أو مكتب الألعاب بأجواء عصرية.',
     descriptionEn:
-      'Color-changing RGB LED strips with remote or app control for bedroom and desk setups. Compare lengths and deals.',
-    category: 'Home',
-    estimatedPrice: '$9 – $25',
+      'Remote-controlled color-changing LED strip lights for bedrooms, desks, and gaming setups.',
+    category: 'Tech',
+    estimatedPrice: '$8 - $22',
     isActive: true,
-    isFeatured: false,
+    isFeatured: true,
     order: 8,
     isSeed: true,
   },
@@ -390,6 +390,282 @@ export const SEED_TRENDS: TrendItem[] = [
     isActive: true,
     isFeatured: false,
     order: 23,
+    isSeed: true,
+  },
+  // --- Tech (batch 3) ---
+  {
+    id: 'seed-smart-watch-ultra',
+    titleAr: 'ساعة ذكية ألترا',
+    titleEn: 'Smart Watch Ultra',
+    description:
+      'ساعة ذكية بشاشة كبيرة لمتابعة المكالمات والإشعارات والرياضة ونبضات القلب.',
+    descriptionAr:
+      'ساعة ذكية بشاشة كبيرة لمتابعة المكالمات والإشعارات والرياضة ونبضات القلب.',
+    descriptionEn:
+      'Large-display smartwatch for calls, notifications, fitness tracking, and heart rate monitoring.',
+    category: 'Tech',
+    estimatedPrice: '$18 - $45',
+    isActive: true,
+    isFeatured: false,
+    order: 24,
+    isSeed: true,
+  },
+  {
+    id: 'seed-mini-bluetooth-speaker',
+    titleAr: 'مكبر صوت بلوتوث صغير',
+    titleEn: 'Mini Bluetooth Speaker',
+    description:
+      'سماعة محمولة بصوت قوي وحجم صغير مناسبة للغرفة والرحلات وتدوم لساعات.',
+    descriptionAr:
+      'سماعة محمولة بصوت قوي وحجم صغير مناسبة للغرفة والرحلات وتدوم لساعات.',
+    descriptionEn:
+      'Compact portable Bluetooth speaker with punchy sound and long battery life for travel and home.',
+    category: 'Tech',
+    estimatedPrice: '$12 - $30',
+    isActive: true,
+    isFeatured: false,
+    order: 25,
+    isSeed: true,
+  },
+  {
+    id: 'seed-phone-tripod-stand',
+    titleAr: 'حامل هاتف للتصوير مع ريموت',
+    titleEn: 'Phone Tripod Stand with Remote',
+    description:
+      'ترايبود خفيف وقابل للتمدد لتصوير الفيديوهات والريلز بثبات مع ريموت بلوتوث.',
+    descriptionAr:
+      'ترايبود خفيف وقابل للتمدد لتصوير الفيديوهات والريلز بثبات مع ريموت بلوتوث.',
+    descriptionEn:
+      'Extendable tripod stand with Bluetooth remote for steady mobile videos, vlogs, and reels.',
+    category: 'Tech',
+    estimatedPrice: '$10 - $24',
+    isActive: true,
+    isFeatured: false,
+    order: 26,
+    isSeed: true,
+  },
+  {
+    id: 'seed-car-bluetooth-fm-transmitter',
+    titleAr: 'مشغل بلوتوث للسيارة',
+    titleEn: 'Car Bluetooth FM Transmitter',
+    description:
+      'قطعة صغيرة لتشغيل الموسيقى والمكالمات عبر بلوتوث السيارة مع منفذ شحن سريع.',
+    descriptionAr:
+      'قطعة صغيرة لتشغيل الموسيقى والمكالمات عبر بلوتوث السيارة مع منفذ شحن سريع.',
+    descriptionEn:
+      'Plug-in car FM transmitter for wireless music, hands-free calls, and fast USB charging.',
+    category: 'Tech',
+    estimatedPrice: '$9 - $20',
+    isActive: true,
+    isFeatured: false,
+    order: 27,
+    isSeed: true,
+  },
+  // --- Home (batch 3) ---
+  {
+    id: 'seed-vegetable-chopper-cutter',
+    titleAr: 'قطاعة خضروات متعددة الشفرات',
+    titleEn: 'Vegetable Chopper Cutter',
+    description:
+      'أداة مطبخ عملية لتقطيع البصل والخضار بسرعة وأمان في ثوانٍ معدودة.',
+    descriptionAr:
+      'أداة مطبخ عملية لتقطيع البصل والخضار بسرعة وأمان في ثوانٍ معدودة.',
+    descriptionEn:
+      'Multi-blade kitchen vegetable chopper for fast, effortless slicing and dicing in seconds.',
+    category: 'Home',
+    estimatedPrice: '$12 - $26',
+    isActive: true,
+    isFeatured: true,
+    order: 28,
+    isSeed: true,
+  },
+  {
+    id: 'seed-digital-kitchen-scale',
+    titleAr: 'ميزان مطبخ رقمي دقيق',
+    titleEn: 'Digital Kitchen Scale',
+    description:
+      'ميزان إلكتروني صغير لقياس المكونات بدقة للطبخ والحلويات والرجيم.',
+    descriptionAr:
+      'ميزان إلكتروني صغير لقياس المكونات بدقة للطبخ والحلويات والرجيم.',
+    descriptionEn:
+      'Compact digital food scale for accurate baking, cooking, and meal-prep measurements.',
+    category: 'Home',
+    estimatedPrice: '$7 - $16',
+    isActive: true,
+    isFeatured: false,
+    order: 29,
+    isSeed: true,
+  },
+  {
+    id: 'seed-motion-sensor-closet-light',
+    titleAr: 'إضاءة لاسلكية بمستشعر حركة',
+    titleEn: 'Motion Sensor Closet Light',
+    description:
+      'مصباح LED يضيء تلقائياً عند الاقتراب، مثالي للخزائن والممرات والمطبخ.',
+    descriptionAr:
+      'مصباح LED يضيء تلقائياً عند الاقتراب، مثالي للخزائن والممرات والمطبخ.',
+    descriptionEn:
+      'Stick-on rechargeable LED light that turns on automatically with motion for closets and stairs.',
+    category: 'Home',
+    estimatedPrice: '$8 - $20',
+    isActive: true,
+    isFeatured: false,
+    order: 30,
+    isSeed: true,
+  },
+  {
+    id: 'seed-handheld-garment-steamer',
+    titleAr: 'مكواة بخار يدوية محمولة',
+    titleEn: 'Handheld Garment Steamer',
+    description:
+      'مكواة بخار صغيرة لفرد الملابس بسرعة بدون طاولة كي ومناسبة للسفر.',
+    descriptionAr:
+      'مكواة بخار صغيرة لفرد الملابس بسرعة بدون طاولة كي ومناسبة للسفر.',
+    descriptionEn:
+      'Compact handheld clothes steamer for quick wrinkle removal at home or while traveling.',
+    category: 'Home',
+    estimatedPrice: '$20 - $42',
+    isActive: true,
+    isFeatured: false,
+    order: 31,
+    isSeed: true,
+  },
+  {
+    id: 'seed-under-bed-storage-bags',
+    titleAr: 'حقائب تنظيم تحت السرير',
+    titleEn: 'Under Bed Storage Bags',
+    description:
+      'منظمات قماشية قابلة للطي لحفظ الملابس والبطانيات وتوفير المساحة.',
+    descriptionAr:
+      'منظمات قماشية قابلة للطي لحفظ الملابس والبطانيات وتوفير المساحة.',
+    descriptionEn:
+      'Foldable fabric under-bed storage bags to keep seasonal clothes and blankets dust-free.',
+    category: 'Home',
+    estimatedPrice: '$11 - $25',
+    isActive: true,
+    isFeatured: false,
+    order: 32,
+    isSeed: true,
+  },
+  // --- Beauty (batch 3) ---
+  {
+    id: 'seed-led-makeup-mirror',
+    titleAr: 'مرآة مكياج بإضاءة LED',
+    titleEn: 'LED Makeup Mirror',
+    description:
+      'مرآة مكتب بإضاءة واضحة قابلة للتعديل لتفاصيل المكياج والعناية بالبشرة.',
+    descriptionAr:
+      'مرآة مكتب بإضاءة واضحة قابلة للتعديل لتفاصيل المكياج والعناية بالبشرة.',
+    descriptionEn:
+      'Dimmable LED vanity makeup mirror offering bright, natural lighting for skincare and makeup.',
+    category: 'Beauty',
+    estimatedPrice: '$14 - $32',
+    isActive: true,
+    isFeatured: false,
+    order: 33,
+    isSeed: true,
+  },
+  {
+    id: 'seed-ice-roller-face',
+    titleAr: 'رولر ثلج للوجه والبشرة',
+    titleEn: 'Ice Roller for Face',
+    description:
+      'أداة تبريد بسيطة لتهدئة البشرة وتقليل الانتفاخ الصباحي ومنحها نضارة.',
+    descriptionAr:
+      'أداة تبريد بسيطة لتهدئة البشرة وتقليل الانتفاخ الصباحي ومنحها نضارة.',
+    descriptionEn:
+      'Cooling facial ice roller to reduce morning puffiness, soothe skin, and refresh your face.',
+    category: 'Beauty',
+    estimatedPrice: '$6 - $14',
+    isActive: true,
+    isFeatured: false,
+    order: 34,
+    isSeed: true,
+  },
+  {
+    id: 'seed-scalp-massager-brush',
+    titleAr: 'فرشاة تدليك فروة الرأس',
+    titleEn: 'Scalp Massager Shampoo Brush',
+    description:
+      'فرشاة سيليكون ناعمة لتنظيف فروة الرأس بعمق وتنشيط الدورة الدموية أثناء الاستحمام.',
+    descriptionAr:
+      'فرشاة سيليكون ناعمة لتنظيف فروة الرأس بعمق وتنشيط الدورة الدموية أثناء الاستحمام.',
+    descriptionEn:
+      'Soft silicone scalp massager brush for deeper shampoo cleansing and relaxing stimulation.',
+    category: 'Beauty',
+    estimatedPrice: '$5 - $12',
+    isActive: true,
+    isFeatured: false,
+    order: 35,
+    isSeed: true,
+  },
+  {
+    id: 'seed-electric-eyelash-curler',
+    titleAr: 'جهاز ثني الرموش الكهربائي',
+    titleEn: 'Electric Eyelash Curler',
+    description:
+      'أداة سريعة لتجعيد الرموش بلطف ومنحها مظهراً مرتباً يدوم لفترة أطول.',
+    descriptionAr:
+      'أداة سريعة لتجعيد الرموش بلطف ومنحها مظهراً مرتباً يدوم لفترة أطول.',
+    descriptionEn:
+      'Gentle heated eyelash curler for long-lasting lift and curl in just seconds.',
+    category: 'Beauty',
+    estimatedPrice: '$8 - $18',
+    isActive: true,
+    isFeatured: false,
+    order: 36,
+    isSeed: true,
+  },
+  // --- Pets (batch 3) ---
+  {
+    id: 'seed-interactive-cat-laser-toy',
+    titleAr: 'لعبة ليزر تفاعلية للقطط',
+    titleEn: 'Interactive Cat Laser Toy',
+    description:
+      'لعبة تلقائية تحفّز القطط على الحركة واللعب داخل المنزل وتمنع الملل.',
+    descriptionAr:
+      'لعبة تلقائية تحفّز القطط على الحركة واللعب داخل المنزل وتمنع الملل.',
+    descriptionEn:
+      'Automatic interactive laser toy that keeps indoor cats active, playful, and entertained.',
+    category: 'Pets',
+    estimatedPrice: '$9 - $22',
+    isActive: true,
+    isFeatured: false,
+    order: 37,
+    isSeed: true,
+  },
+  {
+    id: 'seed-pet-hair-remover-roller',
+    titleAr: 'رولر إزالة شعر الحيوانات من الكنب',
+    titleEn: 'Pet Hair Remover Roller',
+    description:
+      'أداة قابلة لإعادة الاستخدام لإزالة شعر القطط والكلاب من الملابس والأرائك بسرعة.',
+    descriptionAr:
+      'أداة قابلة لإعادة الاستخدام لإزالة شعر القطط والكلاب من الملابس والأرائك بسرعة.',
+    descriptionEn:
+      'Reusable pet hair remover roller for cleaning cat and dog fur from sofas, beds, and clothes.',
+    category: 'Pets',
+    estimatedPrice: '$10 - $21',
+    isActive: true,
+    isFeatured: false,
+    order: 38,
+    isSeed: true,
+  },
+  {
+    id: 'seed-portable-pet-water-bottle',
+    titleAr: 'قارورة ماء محمولة للكلاب والقطط',
+    titleEn: 'Portable Pet Water Bottle',
+    description:
+      'زجاجة عملية مع وعاء مدمج لتوفير المياه النظيفة للحيوانات الأليفة أثناء الخروج.',
+    descriptionAr:
+      'زجاجة عملية مع وعاء مدمج لتوفير المياه النظيفة للحيوانات الأليفة أثناء الخروج.',
+    descriptionEn:
+      'Leak-proof travel water bottle with built-in bowl for keeping pets hydrated on walks.',
+    category: 'Pets',
+    estimatedPrice: '$8 - $19',
+    isActive: true,
+    isFeatured: false,
+    order: 39,
     isSeed: true,
   },
 ];

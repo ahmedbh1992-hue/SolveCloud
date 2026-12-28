@@ -19,7 +19,7 @@ import { SEED_TRENDS } from '../data/seedTrends';
 const LOCAL_TRENDS_KEY = 'solvereels_trends_v1';
 const LOCAL_TRENDS_SEED_VERSION_KEY = 'solvereels_trends_seed_version';
 const SESSION_TRACK_PREFIX = 'solvereels_trend_metric_v1:';
-const CURRENT_SEED_VERSION = 'v2';
+const CURRENT_SEED_VERSION = 'v3';
 const COLLECTION_NAME = 'trends';
 
 export type TrendSortMode = 'featured' | 'most_viewed';
@@ -306,13 +306,23 @@ function normalizeTrendDoc(id: string, data: Record<string, unknown>): TrendItem
   };
 }
 
+function isBrowserOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
 /**
  * Subscribes to Firestore `trends` collection in real time.
- * Falls back cleanly to localStorage edits or SEED_TRENDS if DB is empty or restricted.
+ * Hydrates immediately from localStorage cache and falls back cleanly to
+ * local edits or SEED_TRENDS if DB is empty, offline, or restricted.
  */
 export function subscribeTrends(
   onUpdate: (items: TrendItem[], source: 'firestore' | 'seed' | 'local') => void
 ): () => void {
+  const initialLocal = readLocalTrends();
+  if (initialLocal && initialLocal.length > 0) {
+    onUpdate(sortTrends(initialLocal), 'local');
+  }
+
   const q = query(collection(db, COLLECTION_NAME), limit(100));
   return onSnapshot(
     q,
@@ -390,11 +400,13 @@ export async function saveTrendItem(
   };
 
   let syncedRemote = false;
-  try {
-    await setDoc(doc(db, COLLECTION_NAME, cleanId), buildTrendPayload(normalized));
-    syncedRemote = true;
-  } catch {
-    // Keep local fallback when Firestore write rules restrict client auth
+  if (isBrowserOnline()) {
+    try {
+      await setDoc(doc(db, COLLECTION_NAME, cleanId), buildTrendPayload(normalized));
+      syncedRemote = true;
+    } catch {
+      // Keep local fallback when Firestore write rules restrict client auth
+    }
   }
 
   const withoutExisting = currentList.filter((t) => t.id !== cleanId);
@@ -412,11 +424,13 @@ export async function deleteTrendItem(
   currentList: TrendItem[]
 ): Promise<{ syncedRemote: boolean }> {
   let syncedRemote = false;
-  try {
-    await deleteDoc(doc(db, COLLECTION_NAME, id));
-    syncedRemote = true;
-  } catch {
-    // Fallback to local list removal
+  if (isBrowserOnline()) {
+    try {
+      await deleteDoc(doc(db, COLLECTION_NAME, id));
+      syncedRemote = true;
+    } catch {
+      // Fallback to local list removal
+    }
   }
   const nextLocal = currentList.filter((t) => t.id !== id);
   writeLocalTrends(nextLocal);
@@ -428,6 +442,12 @@ export async function deleteTrendItem(
  * without deleting existing items or creating duplicates by id or titleEn.
  */
 export async function seedDefaultTrendsToFirestore(): Promise<boolean> {
+  if (!isBrowserOnline()) {
+    const local = readLocalTrends() || [];
+    const { merged } = mergeMissingSeedTrends(local);
+    writeLocalTrends(merged);
+    return false;
+  }
   try {
     const existingSnap = await getDocs(query(collection(db, COLLECTION_NAME), limit(200)));
     const existingItems = existingSnap.docs.map((d) =>
@@ -480,16 +500,6 @@ export async function trackTrendMetric(
     // Continue gracefully if sessionStorage is restricted
   }
 
-  let syncedRemote = false;
-  try {
-    await updateDoc(doc(db, COLLECTION_NAME, cleanId), {
-      [metric]: increment(1),
-    });
-    syncedRemote = true;
-  } catch {
-    // Keep local fallback when Firestore rules or offline mode prevent updates
-  }
-
   const nextLocal = currentList.map((item) => {
     if (item.id !== cleanId) return item;
     return {
@@ -498,6 +508,18 @@ export async function trackTrendMetric(
     };
   });
   writeLocalTrends(nextLocal);
+
+  let syncedRemote = false;
+  if (isBrowserOnline()) {
+    try {
+      await updateDoc(doc(db, COLLECTION_NAME, cleanId), {
+        [metric]: increment(1),
+      });
+      syncedRemote = true;
+    } catch {
+      // Keep local fallback when Firestore rules or offline mode prevent updates
+    }
+  }
 
   return { tracked: true, syncedRemote };
 }
